@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.local
+*.log
+.DS_Store
+.vscode/
+.idea/
+*.tsbuildinfo
+
+# 无关文件，不要提交
+.trae-html-share-packages/
+.screenshots/
+sleep-assist/

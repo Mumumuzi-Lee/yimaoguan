@@ -1,0 +1,312 @@
+<script setup>
+import { ref, watch, onBeforeUnmount } from 'vue'
+import { store, addMemory, updateMemory, removeMemory, setPhoto } from '../core/store'
+import { EMOTIONS, SCENES } from '../data/synonyms'
+
+const adding = ref(false)
+const editingId = ref(null)      // 正在编辑的回忆 id
+const customInput = ref('')
+const empty = () => ({ title: '', content: '', emotionTags: [], sceneTags: [], customTags: [] })
+const draft = ref(empty())
+
+// 照片 URL 管理（Blob → object URL）
+const photoUrls = new Map()
+function ensurePhotoUrl(m) {
+  if (!m.photo) return ''
+  if (!photoUrls.has(m.id)) photoUrls.set(m.id, URL.createObjectURL(m.photo))
+  return photoUrls.get(m.id)
+}
+function revokeAllPhotos() {
+  for (const url of photoUrls.values()) URL.revokeObjectURL(url)
+  photoUrls.clear()
+}
+watch(
+  () => store.memories.length,
+  () => { revokeAllPhotos(); store.memories.forEach(ensurePhotoUrl) },
+  { immediate: true },
+)
+onBeforeUnmount(revokeAllPhotos)
+
+function toggle(list, tag, max) {
+  const i = list.indexOf(tag)
+  if (i >= 0) list.splice(i, 1)
+  else if (list.length < max) list.push(tag)
+}
+
+function startAdd() {
+  draft.value = empty()
+  customInput.value = ''
+  adding.value = true
+  editingId.value = null
+}
+
+function startEdit(m) {
+  draft.value = {
+    title: m.title || '',
+    content: m.content || '',
+    emotionTags: [...(m.emotionTags || [])],
+    sceneTags: [...(m.sceneTags || [])],
+    customTags: [...(m.customTags || [])],
+  }
+  customInput.value = draft.value.customTags.join(',')
+  adding.value = false
+  editingId.value = m.id
+}
+
+function cancel() {
+  adding.value = false
+  editingId.value = null
+  draft.value = empty()
+  customInput.value = ''
+}
+
+async function save() {
+  if (!draft.value.content.trim()) return
+  const customs = customInput.value.split(/[,，、\s]+/).filter(Boolean).slice(0, 3)
+  const payload = { ...draft.value, customTags: customs }
+  if (editingId.value) {
+    await updateMemory(editingId.value, payload)
+  } else {
+    await addMemory(payload)
+  }
+  cancel()
+}
+
+async function onPhotoFile(e) {
+  const f = e.target.files?.[0]
+  if (!f || !editingId.value) return
+  revokeAllPhotos()       // 重刷 URL 映射
+  await setPhoto(editingId.value, f)
+  store.memories.forEach(ensurePhotoUrl)
+}
+
+async function removePhoto() {
+  if (!editingId.value) return
+  revokeAllPhotos()
+  await setPhoto(editingId.value, null)
+  store.memories.forEach(ensurePhotoUrl)
+}
+
+function fmt(ts) {
+  const d = new Date(ts)
+  return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`
+}
+</script>
+
+<template>
+  <main class="container shelf">
+    <header class="page-head">
+      <h1>回忆书架</h1>
+      <span class="count">{{ store.memories.length }} 条 · 仅存于本机</span>
+    </header>
+
+    <button v-if="!adding && !editingId" class="add-entry" @click="startAdd">＋ 新的回忆</button>
+
+    <!-- 新增 / 编辑表单 -->
+    <section v-if="adding || editingId" class="card editor">
+      <input v-model="draft.title" class="ipt" placeholder="给它一个名字（可留空）" />
+      <textarea v-model="draft.content" class="ipt" rows="4" placeholder="写下来。它只存在这台设备上。"></textarea>
+
+      <!-- 照片（仅编辑模式可加/换/删） -->
+      <div v-if="editingId" class="photo-block">
+        <template v-if="store.memories.find(m => m.id === editingId)?.photo">
+          <img :src="ensurePhotoUrl(store.memories.find(m => m.id === editingId))" class="thumb" alt="" />
+          <div class="photo-actions">
+            <label class="mini-btn">
+              换一张<input type="file" accept="image/*" hidden @change="onPhotoFile" />
+            </label>
+            <button class="mini-btn ghost" @click="removePhoto">删除照片</button>
+          </div>
+        </template>
+        <template v-else>
+          <label class="mini-btn">
+            ＋ 附照片（可选）<input type="file" accept="image/*" hidden @change="onPhotoFile" />
+          </label>
+        </template>
+      </div>
+
+      <div class="tag-block">
+        <p class="tag-cap">情绪（最多选 2）</p>
+        <div class="chips">
+          <button
+            v-for="t in EMOTIONS"
+            :key="t"
+            :class="{ on: draft.emotionTags.includes(t) }"
+            @click="toggle(draft.emotionTags, t, 2)"
+          >{{ t }}</button>
+        </div>
+      </div>
+
+      <div class="tag-block">
+        <p class="tag-cap">场景（最多选 2）</p>
+        <div class="chips">
+          <button
+            v-for="t in SCENES"
+            :key="t"
+            :class="{ on: draft.sceneTags.includes(t) }"
+            @click="toggle(draft.sceneTags, t, 2)"
+          >{{ t }}</button>
+        </div>
+      </div>
+
+      <div class="tag-block">
+        <p class="tag-cap">补充标签（最多 3 个，逗号分隔）</p>
+        <input v-model="customInput" class="ipt" placeholder="例如：高三、外婆家、毕业季" />
+      </div>
+
+      <div class="actions">
+        <button class="ghost" @click="cancel">收起</button>
+        <button class="main" :disabled="!draft.content.trim()" @click="save">
+          {{ editingId ? '保存修改' : '存入书架' }}
+        </button>
+      </div>
+    </section>
+
+    <!-- 回忆卡片网格 -->
+    <section class="grid">
+      <article
+        v-for="m in store.memories"
+        :key="m.id"
+        class="card memory"
+        :class="{ editing: editingId === m.id }"
+      >
+        <div class="top-bar">
+          <button class="del" title="删除" @click="removeMemory(m.id)">×</button>
+          <button class="edit" title="编辑" @click="startEdit(m)">编辑</button>
+        </div>
+        <img v-if="m.photo" :src="ensurePhotoUrl(m)" class="cover" alt="" />
+        <h3>{{ m.title || (m.content.length > 8 ? m.content.slice(0, 8) + '…' : m.content) }}</h3>
+        <p class="body">{{ m.content }}</p>
+        <footer>
+          <span
+            v-for="t in [...m.emotionTags, ...m.sceneTags, ...m.customTags]"
+            :key="t"
+            class="chip"
+          >{{ t }}</span>
+          <time>{{ fmt(m.createdAt) }}</time>
+        </footer>
+      </article>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.shelf { padding-top: 48px; padding-bottom: 80px; }
+.page-head {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px;
+  margin-bottom: 30px;
+}
+.page-head h1 { font-size: 26px; font-weight: 500; letter-spacing: 0.2em; }
+.count { font-size: 13px; color: var(--text-soft); letter-spacing: 0.1em; }
+
+.add-entry {
+  width: 100%; padding: 14px;
+  border: 1px dashed var(--line); border-radius: 8px;
+  color: var(--text-soft); letter-spacing: 0.2em; font-size: 14px;
+  transition: color 0.35s, border-color 0.35s;
+  margin-bottom: 24px;
+}
+.add-entry:hover { color: var(--text); border-color: var(--accent); }
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 20px 22px;
+}
+.editor { margin-bottom: 24px; display: flex; flex-direction: column; gap: 14px; }
+.ipt {
+  width: 100%; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 12px 14px; font-size: 15px; line-height: 1.9; letter-spacing: 0.05em;
+}
+textarea.ipt { resize: vertical; }
+.ipt:focus { outline: none; border-color: var(--accent); }
+
+.photo-block {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 12px; border: 1px dashed var(--line); border-radius: 6px;
+}
+.photo-block .thumb {
+  width: 72px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line);
+}
+.photo-actions { display: flex; gap: 8px; }
+.mini-btn {
+  display: inline-block;
+  font-size: 12px; letter-spacing: 0.1em;
+  color: var(--text-soft); border: 1px solid var(--line);
+  border-radius: 999px; padding: 4px 12px; cursor: pointer;
+  transition: all 0.3s;
+}
+.mini-btn:hover { color: var(--text); border-color: var(--accent); }
+.mini-btn.ghost:hover { color: #b5544a; border-color: #b5544a; }
+
+.tag-block .tag-cap {
+  font-size: 12px; letter-spacing: 0.24em; color: var(--text-soft); margin-bottom: 8px;
+}
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button {
+  font-size: 13px; letter-spacing: 0.1em; color: var(--text-soft);
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px;
+  transition: all 0.3s;
+}
+.chips button.on { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+
+.actions { display: flex; justify-content: flex-end; gap: 14px; }
+.actions .ghost {
+  font-size: 14px; color: var(--text-soft); letter-spacing: 0.15em; padding: 8px 16px;
+}
+.actions .main {
+  font-size: 14px; letter-spacing: 0.2em;
+  border: 1px solid var(--accent); border-radius: 999px; padding: 8px 26px;
+  transition: all 0.4s;
+}
+.actions .main:hover:not(:disabled) { background: var(--accent); color: var(--bg-card); }
+.actions .main:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+}
+.memory { position: relative; }
+.memory:hover .del { opacity: 1; }
+.memory:hover .edit { opacity: 1; }
+.top-bar { position: absolute; top: 10px; right: 12px; display: flex; gap: 8px; }
+.del {
+  font-size: 18px; color: var(--text-soft); opacity: 0;
+  transition: opacity 0.4s, color 0.3s;
+}
+.del:hover { color: #b5544a; }
+.edit {
+  font-size: 12px; letter-spacing: 0.1em;
+  color: var(--text-soft); border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 10px; opacity: 0;
+  transition: opacity 0.4s, color 0.3s, border-color 0.3s;
+}
+.edit:hover { color: var(--text); border-color: var(--accent); }
+
+.cover {
+  width: 100%; height: 140px; object-fit: cover;
+  border-radius: 6px; margin-bottom: 12px; border: 1px solid var(--line);
+}
+.memory h3 {
+  font-size: 17px; font-weight: 500; letter-spacing: 0.08em;
+  margin-bottom: 8px; padding-right: 60px;
+}
+.memory .body {
+  font-size: 14px; color: var(--text-soft); line-height: 2; margin-bottom: 14px;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.memory footer {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+.chip {
+  font-size: 12px; letter-spacing: 0.1em; color: var(--text-soft);
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px;
+}
+.memory time { margin-left: auto; font-size: 12px; color: var(--text-soft); opacity: 0.8; }
+
+@media (hover: none) {
+  .del, .edit { opacity: 0.55; }
+}
+</style>

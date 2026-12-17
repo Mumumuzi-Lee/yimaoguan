@@ -1,0 +1,25 @@
+:root {
+  --serif: "Songti SC", "STSong", "STZhongsong", "Noto Serif SC",
+    "Source Han Serif SC", "SimSun", Georgia, "Times New Roman", serif;
+  --ease-slow: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  /* 纸幕（书架 / 素材库 / 检索） */
+  --bg: #f5f1e8;
+  --bg-card: #fbf8f0;
+  --text: #2b2926;
+  --text-soft: rgba(43, 41, 38, 0.6);
+  --line: rgba(43, 41, 38, 0.14);
+  --accent: #a08a6a;
+  --accent-soft: rgba(160, 138, 106, 0.12);
+}
+
+/* 夜幕（沉浸播放页） */
+body[data-theme="night"] {
+  --bg: #14110e;
+  --bg-card: #201c17;
+  --text: #e6dfd2;
+  --text-soft: rgba(230, 223, 210, 0.55);
+  --line: rgba(230, 223, 210, 0.16);
+  --accent: #c9a06b;
+  --accent-soft: rgba(201, 160, 107, 0.12);
+}

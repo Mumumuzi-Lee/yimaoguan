@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+  <rect width="1200" height="800" fill="#232b38"/>
+  <rect y="560" width="1200" height="240" fill="#1b2230"/>
+  <circle cx="880" cy="170" r="56" fill="#d8d3c4" opacity="0.45"/>
+  <g stroke="#8fa0b8" stroke-width="2" opacity="0.22">
+    <line x1="120" y1="60" x2="88" y2="190"/>
+    <line x1="260" y1="40" x2="228" y2="170"/>
+    <line x1="410" y1="90" x2="378" y2="220"/>
+    <line x1="560" y1="50" x2="528" y2="180"/>
+    <line x1="700" y1="110" x2="668" y2="240"/>
+    <line x1="850" y1="60" x2="818" y2="190"/>
+    <line x1="1000" y1="100" x2="968" y2="230"/>
+    <line x1="1130" y1="50" x2="1098" y2="180"/>
+    <line x1="190" y1="320" x2="162" y2="430"/>
+    <line x1="330" y1="350" x2="302" y2="460"/>
+    <line x1="480" y1="310" x2="452" y2="420"/>
+    <line x1="640" y1="360" x2="612" y2="470"/>
+    <line x1="790" y1="320" x2="762" y2="430"/>
+    <line x1="940" y1="350" x2="912" y2="460"/>
+    <line x1="1080" y1="310" x2="1052" y2="420"/>
+  </g>
+</svg>
