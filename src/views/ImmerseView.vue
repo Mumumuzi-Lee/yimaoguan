@@ -274,18 +274,20 @@ onBeforeUnmount(cleanup)
   opacity: 0;
   transition: opacity 3.5s var(--ease-slow);
 }
-/* 用户照片：完整显示（contain）；外层用同一张图的模糊放大版填满屏幕 */
+/* 用户照片：完整显示（contain），上下留一点呼吸位，像装裱在暗房里 */
 .bg img.photo {
   object-fit: contain;
+  padding: 4vh 0;
 }
+/* 底层只留同一张图的极暗氛围光，避免整屏被读成"放大的照片" */
 .bg img.photo-blur {
   object-fit: cover;
-  filter: blur(46px) brightness(0.85) saturate(1.1);
-  transform: scale(1.15);
+  filter: blur(64px) brightness(0.34) saturate(0.9);
+  transform: scale(1.2);
 }
 /* 有照片时遮罩轻一点，让完整照片不至于被压成一格黑 */
 .bg.photo-mode .veil {
-  background: rgba(20, 17, 14, 0.3);
+  background: rgba(20, 17, 14, 0.28);
   box-shadow: inset 0 0 220px 100px rgba(0, 0, 0, 0.55);
 }
 .veil {
