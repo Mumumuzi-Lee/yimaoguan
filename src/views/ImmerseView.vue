@@ -181,8 +181,13 @@ onBeforeUnmount(cleanup)
     @mousemove="onMove"
     @touchstart.passive="onMove"
   >
-    <div class="bg">
-      <img v-if="hasPhoto" :src="R.photoUrl" class="photo" alt="" />
+    <div class="bg" :class="{ 'photo-mode': hasPhoto }">
+      <template v-if="hasPhoto">
+        <!-- 底层：同一张照片放大模糊铺满，填住两侧留白 -->
+        <img :src="R.photoUrl" class="photo-blur" alt="" />
+        <!-- 上层：整张照片完整显示，不再裁切 -->
+        <img :src="R.photoUrl" class="photo" alt="" />
+      </template>
       <template v-else>
         <img
           v-for="(im, i) in images"
@@ -268,6 +273,20 @@ onBeforeUnmount(cleanup)
 .scene {
   opacity: 0;
   transition: opacity 3.5s var(--ease-slow);
+}
+/* 用户照片：完整显示（contain）；外层用同一张图的模糊放大版填满屏幕 */
+.bg img.photo {
+  object-fit: contain;
+}
+.bg img.photo-blur {
+  object-fit: cover;
+  filter: blur(46px) brightness(0.85) saturate(1.1);
+  transform: scale(1.15);
+}
+/* 有照片时遮罩轻一点，让完整照片不至于被压成一格黑 */
+.bg.photo-mode .veil {
+  background: rgba(20, 17, 14, 0.3);
+  box-shadow: inset 0 0 220px 100px rgba(0, 0, 0, 0.55);
 }
 .veil {
   position: absolute;
