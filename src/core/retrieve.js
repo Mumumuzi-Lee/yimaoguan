@@ -1,6 +1,65 @@
 import { SYNONYMS } from '../data/synonyms'
 import { COLLECTION } from '../data/collection'
 
+// ── 输入归一化：错别字 + 繁体 ─────────────────────────────
+// 只做「明确会让人搜不到」的纠正，不做模糊改写。
+// 繁体→简体覆盖 21 个标签用字及其常见词，保证港台用户也能命中。
+const TYPO_MAP = {
+  // 常见错字
+  寂漠: '寂寞',
+  孤度: '孤独',
+  相念: '想念',
+  疲备: '疲惫',
+  遗撼: '遗憾',
+  帐惘: '怅惘',
+  委曲: '委屈',
+  释燃: '释然',
+  欢偷: '欢愉',
+  温暧: '温暖',
+  思恋: '思念',
+  雨液: '雨夜',
+  黄香: '黄昏',
+  清辰: '清晨',
+  海宾: '海边',
+  冬曰: '冬日',
+  失忘: '遗忘',
+  // 繁体 → 简体（标签词）
+  思念: '思念',
+  遺憾: '遗憾',
+  傷感: '伤感',
+  孤獨: '孤独',
+  悵惘: '怅惘',
+  疲憊: '疲惫',
+  平靜: '平静',
+  溫暖: '温暖',
+  歡愉: '欢愉',
+  釋然: '释然',
+  獨處: '独处',
+  故鄉: '故乡',
+  海邊: '海边',
+  告別: '告别',
+  離別: '离别',
+  畢業: '毕业',
+  回憶: '回忆',
+  眼淚: '眼泪',
+  難過: '难过',
+  傷心: '伤心',
+  一個: '一个',
+  想念: '想念',
+  黃昏: '黄昏',
+  雨聲: '雨声',
+  失眠: '失眠',
+  清晨: '清晨',
+}
+
+function normalize(text) {
+  let t = String(text || '')
+  for (const [wrong, right] of Object.entries(TYPO_MAP)) {
+    if (wrong !== right && t.includes(wrong)) t = t.split(wrong).join(right)
+  }
+  return t
+}
+
 // 中文双字切分——对任意输入按连续两字滑窗，补齐词典没覆盖的表达
 function bigrams(text) {
   const t = String(text).trim()
@@ -27,10 +86,10 @@ const BIGRAM_INDEX = (() => {
   return idx
 })()
 
-// 检索引擎。上层只依赖本接口；阶段 3 引入双字切分，
-// 阶段 5 可整体替换为向量实现，页面代码不动。
+// 检索引擎。上层只依赖本接口；后续要换向量实现，页面代码不动。
 export function analyzeTags(text = '') {
-  const t = String(text)
+  const t = normalize(text)
+  if (!t.trim()) return []
   const hits = []
   const inputBigrams = new Set(bigrams(t))
 

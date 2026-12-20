@@ -37,7 +37,7 @@ function togglePlay(it) {
   <main class="container lib">
     <header class="page-head">
       <h1>素材馆</h1>
-      <span class="count">馆藏预览 · 全部人工筛选 · {{ COLLECTION.length }} 件（阶段 5 批量增补）</span>
+      <span class="count">馆藏预览 · 全部人工筛选 · 共 {{ COLLECTION.length }} 件</span>
     </header>
 
     <nav class="tabs">
@@ -96,13 +96,15 @@ function togglePlay(it) {
 .page-head {
   display: flex;
   align-items: baseline;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
   margin-bottom: 26px;
 }
 .page-head h1 {
   font-size: 26px;
   font-weight: 500;
   letter-spacing: 0.2em;
+  white-space: nowrap;
 }
 .count {
   font-size: 13px;
@@ -199,9 +201,13 @@ function togglePlay(it) {
   padding-top: 14px;
   font-size: 11px;
   letter-spacing: 0.14em;
+  line-height: 1.9;
   color: var(--text-soft);
   opacity: 0.7;
   border-top: 1px solid var(--line);
+  /* 授权来源含长 URL，必须允许任意处断行，否则会撑出卡片 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .mlabel span + span::before {
   content: "·";

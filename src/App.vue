@@ -106,4 +106,12 @@ async function onImport(e) {
   box-shadow: 0 8px 24px -12px rgba(43, 41, 38, 0.4);
   z-index: 9999;
 }
+
+/* 小屏：收紧导航间距，避免备份/还原被挤到第二行 */
+@media (max-width: 480px) {
+  .topnav { padding: 20px 18px 0; }
+  .wordmark { font-size: 18px; letter-spacing: 0.28em; }
+  .navlinks { gap: 14px 16px; font-size: 13px; letter-spacing: 0.12em; }
+  .backup { font-size: 11px; letter-spacing: 0.1em; }
+}
 </style>
