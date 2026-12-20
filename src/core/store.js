@@ -3,12 +3,18 @@ import * as idb from './idb'
 import { SEED_MEMORIES } from '../data/memories'
 
 const LEGACY_KEY = 'yimaoguan_memories_v1'
+const LAST_BACKUP_KEY = 'yimaoguan_last_backup_at'
 
 export const store = reactive({
   memories: [],
   lastResult: null,
-  ready: false,     // IndexedDB 初始化完成后置 true
+  ready: false,       // IndexedDB 初始化完成后置 true
+  lastBackupAt: 0,    // 上次导出备份的时间戳（0 = 从未备份）
 })
+
+try {
+  store.lastBackupAt = Number(localStorage.getItem(LAST_BACKUP_KEY)) || 0
+} catch {}
 
 // ── 初始化：IndexedDB → localStorage 迁移 → 种子数据 ──
 let _readyPromise = null
@@ -72,15 +78,44 @@ export async function removeMemory(id) {
   try { await idb.remove(id) } catch (e) { console.warn('[store] removeMemory 落盘失败', e) }
 }
 
+/**
+ * 生成缩略图：长边 720 的 JPEG。
+ * 书架卡片只需要小图，避免每次刷新都解码几 MB 的原图。
+ * 失败（旧浏览器 / 无 canvas）返回 null，调用方回退到原图。
+ */
+async function makeThumb(blob) {
+  try {
+    if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') return null
+    const bmp = await createImageBitmap(blob)
+    const scale = Math.min(1, 720 / Math.max(bmp.width, bmp.height))
+    const w = Math.max(1, Math.round(bmp.width * scale))
+    const h = Math.max(1, Math.round(bmp.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    canvas.getContext('2d').drawImage(bmp, 0, 0, w, h)
+    if (bmp.close) bmp.close()
+    const thumb = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.72))
+    return thumb || null
+  } catch (e) {
+    console.warn('[store] 缩略图生成失败，改用原图', e)
+    return null
+  }
+}
+
 /** 给回忆加/换/删照片。photo 可以是 Blob / File；传 null 表示删除。 */
 export async function setPhoto(id, photo) {
   const idx = store.memories.findIndex((m) => m.id === id)
   if (idx < 0) return
   const current = store.memories[idx]
   if (photo) {
-    store.memories[idx] = { ...current, photo }
+    const thumb = await makeThumb(photo)
+    const next = { ...current, photo }
+    if (thumb) next.photoThumb = thumb
+    else delete next.photoThumb
+    store.memories[idx] = next
   } else {
-    const { photo: _omit, ...rest } = current
+    const { photo: _omit, photoThumb: _omit2, ...rest } = current
     store.memories[idx] = rest
   }
   try { await idb.put(store.memories[idx]) } catch (e) { console.warn('[store] setPhoto 落盘失败', e) }
@@ -115,7 +150,8 @@ export async function exportBackup() {
     memories: [],
   }
   for (const m of store.memories) {
-    const { photo, ...rest } = m
+    // 缩略图不入备份：它随时可由原图重新生成，带上只是白占体积
+    const { photo, photoThumb, ...rest } = m
     const rec = { ...rest }
     if (photo) {
       try {
@@ -125,6 +161,12 @@ export async function exportBackup() {
     payload.memories.push(rec)
   }
   return JSON.stringify(payload, null, 2)
+}
+
+/** 记录「上次备份时间」——只落 localStorage，不涉及回忆数据本身 */
+export function markBackupAt(ts = Date.now()) {
+  store.lastBackupAt = ts
+  try { localStorage.setItem(LAST_BACKUP_KEY, String(ts)) } catch {}
 }
 
 export async function importBackup(json) {
@@ -137,7 +179,7 @@ export async function importBackup(json) {
   store.memories = []
 
   for (const raw of data.memories) {
-    const { photoDataURL, ...rest } = raw
+    const { photoDataURL, photoThumb, ...rest } = raw
     const rec = { ...rest }
     if (photoDataURL) {
       try { rec.photo = dataURLToBlob(photoDataURL) } catch {}

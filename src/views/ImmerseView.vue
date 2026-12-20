@@ -12,6 +12,8 @@ const paused = ref(false)
 const imgIndex = ref(0)
 const quoteIndex = ref(0)
 const showControls = ref(false)
+// silent=无音乐 / playing=响着 / paused=暂停 / ended=曲终仪式中
+const audioState = ref('silent')
 
 const quotes = computed(() => R.value?.quotes || [])
 const images = computed(() => R.value?.images || [])
@@ -20,6 +22,9 @@ const memories = computed(() => R.value?.memories || [])
 const closing = computed(() => R.value?.closing)
 const tags = computed(() => R.value?.tags || [])
 const hasPhoto = computed(() => !!R.value?.photoUrl)
+const audioLabel = computed(
+  () => ({ playing: '正在播放', paused: '已暂停', ended: '曲终', silent: '静默' })[audioState.value],
+)
 
 let audioEl = null
 let simTimer = null
@@ -60,10 +65,14 @@ function begin() {
     audioEl.addEventListener('ended', startClosing)
     audioEl.addEventListener('error', () => {
       audioEl = null
+      audioState.value = 'silent'
       startSim()
     })
-    audioEl.play().catch(() => {
+    audioEl.play().then(() => {
+      audioState.value = 'playing'
+    }).catch(() => {
       audioEl = null
+      audioState.value = 'silent'
       startSim()
     })
   } else {
@@ -74,6 +83,7 @@ function begin() {
 function startClosing() {
   if (phase.value !== 'scene') return
   phase.value = 'closing'
+  audioState.value = 'ended'
   stopAudio()
   clearTimeout(simTimer)
   closeTimeout = setTimeout(() => {
@@ -92,8 +102,14 @@ function stopAudio() {
 function togglePause() {
   paused.value = !paused.value
   if (!audioEl) return
-  if (paused.value) audioEl.pause()
-  else audioEl.play().catch(() => {})
+  if (paused.value) {
+    audioEl.pause()
+    audioState.value = 'paused'
+  } else {
+    audioEl.play().then(() => {
+      audioState.value = 'playing'
+    }).catch(() => {})
+  }
 }
 
 function nextSet() {
@@ -220,7 +236,11 @@ onBeforeUnmount(cleanup)
         <button @click="nextSet">换一组</button>
         <button @click="leave">离开</button>
       </div>
-      <span v-if="music" class="mlabel">{{ music.author }} · {{ music.source }} · {{ music.license }}</span>
+      <span v-if="music" class="mlabel">
+        <span class="dot" :class="audioState" aria-hidden="true"></span>
+        <span>{{ audioLabel }}</span>
+        <span>{{ music.title }} · {{ music.author }} · {{ music.source }} · {{ music.license }}</span>
+      </span>
       <span v-else class="mlabel">当前无匹配音乐 · 纯静默</span>
     </footer>
   </div>
@@ -360,10 +380,17 @@ onBeforeUnmount(cleanup)
   justify-content: center;
   align-items: center;
   gap: 34px;
-  padding: 24px;
+  padding: 52px 24px 24px;
   font-size: 13px;
   letter-spacing: 0.22em;
   color: var(--text-soft);
+  /* 底部压暗：即使背景图很亮，控制条与藏品小字也保持可读 */
+  background: linear-gradient(
+    to top,
+    rgba(12, 10, 8, 0.82) 0%,
+    rgba(12, 10, 8, 0.55) 55%,
+    rgba(12, 10, 8, 0) 100%
+  );
   opacity: 0;
   transition: opacity 0.9s var(--ease-slow);
 }
@@ -390,6 +417,43 @@ onBeforeUnmount(cleanup)
 .mlabel {
   font-size: 12px;
 }
+.mlabel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.6em;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-soft);
+  flex: none;
+}
+.dot.playing {
+  background: var(--accent);
+  animation: breathe 2.6s ease-in-out infinite;
+}
+.dot.paused {
+  background: var(--text-soft);
+  opacity: 0.7;
+}
+.dot.ended {
+  background: transparent;
+  border: 1px solid var(--line);
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
 
 /* 窄屏：回忆卡回到文档流排在短句下方，不再压住文字；控制条改为纵向 */
 @media (max-width: 900px) {
@@ -409,7 +473,7 @@ onBeforeUnmount(cleanup)
   .controls {
     flex-direction: column;
     gap: 10px;
-    padding: 18px 16px;
+    padding: 44px 16px 18px;
     text-align: center;
   }
 }

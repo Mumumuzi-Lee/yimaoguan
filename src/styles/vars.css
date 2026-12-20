@@ -18,7 +18,8 @@ body[data-theme="night"] {
   --bg: #14110e;
   --bg-card: #201c17;
   --text: #e6dfd2;
-  --text-soft: rgba(230, 223, 210, 0.55);
+  /* 月白 62%：在 #14110E 上约 6.0:1，比 55%（4.95:1）更能扛住背景图的干扰 */
+  --text-soft: rgba(230, 223, 210, 0.62);
   --line: rgba(230, 223, 210, 0.16);
   --accent: #c9a06b;
   --accent-soft: rgba(201, 160, 107, 0.12);

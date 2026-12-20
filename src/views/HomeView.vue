@@ -1,7 +1,7 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { retrieve } from '../core/retrieve'
+import { retrieve, analyzeTags } from '../core/retrieve'
 import { analyzePhoto } from '../core/photoSignal'
 import { store } from '../core/store'
 import { EMOTIONS, SCENES } from '../data/synonyms'
@@ -11,6 +11,13 @@ const text = ref('')
 const photoUrl = ref('')
 const photoTags = ref([])
 const photoHint = ref('')
+
+// 输入了内容、却一个情绪/场景词都没命中时，提前告知会走默认场景
+const noMatch = computed(() => {
+  const t = text.value.trim()
+  if (!t || photoTags.value.length) return false
+  return analyzeTags(t).length === 0
+})
 
 function addWord(w) {
   const t = text.value.trim()
@@ -70,6 +77,8 @@ function submit() {
         <button class="enter" :disabled="!text.trim() && !photoUrl" @click="submit">进入</button>
       </div>
     </section>
+
+    <p v-if="noMatch" class="no-match">没听出具体的情绪，进入后会先给你一组安静的默认场景。</p>
 
     <div v-if="photoUrl" class="photo-row">
       <img :src="photoUrl" class="thumb" alt="所选照片" />
@@ -198,6 +207,13 @@ function submit() {
 .enter:disabled {
   opacity: 0.35;
   cursor: not-allowed;
+}
+
+.no-match {
+  margin-top: -22px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--text-soft);
 }
 
 .photo-row {

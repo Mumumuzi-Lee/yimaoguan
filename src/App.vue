@@ -2,7 +2,7 @@
 import { computed, ref, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import LeafFall from './components/LeafFall.vue'
-import { exportBackup, importBackup } from './core/store'
+import { exportBackup, importBackup, markBackupAt, store } from './core/store'
 
 const route = useRoute()
 const night = computed(() => route.meta.theme === 'night')
@@ -31,6 +31,7 @@ async function doExport() {
     a.click()
     document.body.removeChild(a)
     setTimeout(() => URL.revokeObjectURL(url), 1000)
+    markBackupAt()
     showToast('已导出备份文件')
   } catch (e) {
     console.error(e)
@@ -41,6 +42,15 @@ async function doExport() {
 async function onImport(e) {
   const f = e.target.files?.[0]
   if (!f) return
+  // 还原会整体覆盖本机数据且不可撤销，先让用户确认
+  const n = store.memories.length
+  const ok = window.confirm(
+    `还原会用备份内容替换本机现有的 ${n} 条回忆，且无法撤销。\n确定继续吗？`,
+  )
+  if (!ok) {
+    e.target.value = ''
+    return
+  }
   importing.value = false
   try {
     const text = await f.text()

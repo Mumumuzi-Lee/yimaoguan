@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { store, addMemory, updateMemory, removeMemory, setPhoto } from '../core/store'
 import { EMOTIONS, SCENES } from '../data/synonyms'
 
@@ -9,23 +9,38 @@ const customInput = ref('')
 const empty = () => ({ title: '', content: '', emotionTags: [], sceneTags: [], customTags: [] })
 const draft = ref(empty())
 
-// 照片 URL 管理（Blob → object URL）
-const photoUrls = new Map()
+// 照片 URL 缓存：按 Blob 身份缓存（WeakMap），只有照片真的换了才重建 URL。
+// 卡片优先用 thumbnail（长边 720），编辑区用原图。
+const urlByBlob = new WeakMap()
+const urls = new Set()
+function urlOf(blob) {
+  if (!blob) return ''
+  let u = urlByBlob.get(blob)
+  if (!u) {
+    u = URL.createObjectURL(blob)
+    urlByBlob.set(blob, u)
+    urls.add(u)
+  }
+  return u
+}
 function ensurePhotoUrl(m) {
-  if (!m.photo) return ''
-  if (!photoUrls.has(m.id)) photoUrls.set(m.id, URL.createObjectURL(m.photo))
-  return photoUrls.get(m.id)
+  return urlOf(m.photoThumb || m.photo)
+}
+function ensureFullPhotoUrl(m) {
+  return urlOf(m.photo)
 }
 function revokeAllPhotos() {
-  for (const url of photoUrls.values()) URL.revokeObjectURL(url)
-  photoUrls.clear()
+  for (const u of urls) URL.revokeObjectURL(u)
+  urls.clear()
 }
-watch(
-  () => store.memories.length,
-  () => { revokeAllPhotos(); store.memories.forEach(ensurePhotoUrl) },
-  { immediate: true },
-)
 onBeforeUnmount(revokeAllPhotos)
+
+const backupText = computed(() => {
+  if (!store.lastBackupAt) return '还没备份过'
+  const d = new Date(store.lastBackupAt)
+  const p = (x) => String(x).padStart(2, '0')
+  return `上次备份 ${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`
+})
 
 function toggle(list, tag, max) {
   const i = list.indexOf(tag)
@@ -75,16 +90,12 @@ async function save() {
 async function onPhotoFile(e) {
   const f = e.target.files?.[0]
   if (!f || !editingId.value) return
-  revokeAllPhotos()       // 重刷 URL 映射
   await setPhoto(editingId.value, f)
-  store.memories.forEach(ensurePhotoUrl)
 }
 
 async function removePhoto() {
   if (!editingId.value) return
-  revokeAllPhotos()
   await setPhoto(editingId.value, null)
-  store.memories.forEach(ensurePhotoUrl)
 }
 
 function fmt(ts) {
@@ -97,10 +108,22 @@ function fmt(ts) {
   <main class="container shelf">
     <header class="page-head">
       <h1>回忆书架</h1>
-      <span class="count">{{ store.memories.length }} 条 · 仅存于本机</span>
+      <span class="count">{{ store.ready ? store.memories.length : '—' }} 条 · 仅存于本机</span>
+      <span class="backup-note">{{ backupText }}</span>
     </header>
 
-    <button v-if="!adding && !editingId" class="add-entry" @click="startAdd">＋ 新的回忆</button>
+    <button
+      v-if="!adding && !editingId && store.memories.length"
+      class="add-entry"
+      @click="startAdd"
+    >＋ 新的回忆</button>
+
+    <!-- 空书架：给一个安静的落脚处，而不是一片空白（等 IndexedDB 读完再判断，避免闪一下空状态） -->
+    <section v-if="!adding && store.ready && !store.memories.length" class="empty">
+      <p class="empty-lead">书架还是空的。</p>
+      <p class="empty-sub">写下一件不想忘的小事。它只留在这台设备上，不会被上传。</p>
+      <button class="empty-btn" @click="startAdd">写下第一条</button>
+    </section>
 
     <!-- 新增 / 编辑表单 -->
     <section v-if="adding || editingId" class="card editor">
@@ -110,7 +133,7 @@ function fmt(ts) {
       <!-- 照片（仅编辑模式可加/换/删） -->
       <div v-if="editingId" class="photo-block">
         <template v-if="store.memories.find(m => m.id === editingId)?.photo">
-          <img :src="ensurePhotoUrl(store.memories.find(m => m.id === editingId))" class="thumb" alt="" />
+          <img :src="ensureFullPhotoUrl(store.memories.find(m => m.id === editingId))" class="thumb" alt="" />
           <div class="photo-actions">
             <label class="mini-btn">
               换一张<input type="file" accept="image/*" hidden @change="onPhotoFile" />
@@ -198,6 +221,21 @@ function fmt(ts) {
 }
 .page-head h1 { font-size: 26px; font-weight: 500; letter-spacing: 0.2em; }
 .count { font-size: 13px; color: var(--text-soft); letter-spacing: 0.1em; }
+.backup-note { font-size: 12px; color: var(--text-soft); letter-spacing: 0.1em; opacity: 0.8; }
+
+.empty { padding: 64px 0 88px; text-align: center; }
+.empty-lead {
+  font-size: 18px; letter-spacing: 0.24em; margin-bottom: 12px;
+}
+.empty-sub {
+  font-size: 14px; color: var(--text-soft); letter-spacing: 0.08em; margin-bottom: 28px;
+}
+.empty-btn {
+  font-size: 14px; letter-spacing: 0.22em;
+  border: 1px solid var(--accent); border-radius: 999px; padding: 9px 32px;
+  transition: background-color 0.4s, color 0.4s;
+}
+.empty-btn:hover { background: var(--accent); color: var(--bg-card); }
 
 .add-entry {
   width: 100%; padding: 14px;
