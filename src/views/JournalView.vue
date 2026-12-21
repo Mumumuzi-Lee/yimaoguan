@@ -58,6 +58,12 @@ function fmtDur(ms) {
 
         <p v-if="s.tags && s.tags.length" class="tags">{{ s.tags.join(' · ') }}</p>
         <p v-if="s.note" class="note">{{ s.note }}</p>
+        <details v-if="s.chat && s.chat.length" class="chat-block">
+          <summary>夜谈 · {{ s.chat.length }} 句</summary>
+          <p v-for="(m, i) in s.chat" :key="i" class="chat-line" :class="m.role">
+            <span class="who">{{ m.role === 'user' ? '我' : '夜谈' }}</span>{{ m.content }}
+          </p>
+        </details>
         <p v-if="s.text" class="origin">「{{ s.text }}」</p>
 
         <div class="row">
@@ -128,6 +134,26 @@ function fmtDur(ms) {
   font-size: 13px; color: var(--text-soft); letter-spacing: 0.06em;
   border-left: 2px solid var(--line); padding-left: 12px; margin-bottom: 12px;
 }
+.chat-block { margin: 0 0 12px; font-size: 13px; }
+.chat-block summary {
+  cursor: pointer;
+  font-size: 12px; letter-spacing: 0.16em; color: var(--accent);
+  opacity: 0.85;
+  margin-bottom: 8px;
+}
+.chat-line {
+  display: flex; gap: 10px;
+  line-height: 1.9; letter-spacing: 0.03em;
+  color: var(--text-soft);
+  margin-bottom: 4px;
+}
+.chat-line .who {
+  flex: 0 0 auto;
+  font-size: 11px; letter-spacing: 0.14em;
+  opacity: 0.75;
+  padding-top: 2px;
+}
+.chat-line.assistant { color: var(--text); opacity: 0.85; }
 
 .row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
 .thumb {

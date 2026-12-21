@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { store, makeThumb } from '../core/store'
 import { addSession } from '../core/journal'
 import { assetsWithUrls } from '../core/assets'
 import { retrieve } from '../core/retrieve'
+import { ai, aiReady, saveConfig, chatStream } from '../core/ai'
 
 const router = useRouter()
 const R = computed(() => store.lastResult)
@@ -20,6 +21,86 @@ const audioState = ref('silent')
 // 随手记：边听边写，退出时随这段心迹一起存档
 const note = ref('')
 const noteOpen = ref(false)
+
+// 夜谈：外部 AI 对话（本项目唯一一处 AI 生成文字，需用户自填 Key）
+const chatOpen = ref(false)
+const chatMsgs = ref([]) // { role: 'user' | 'assistant', content, pending?, error? }
+const chatInput = ref('')
+const chatBusy = ref(false)
+const chatLog = ref(null)
+let chatAbort = null
+
+const cfg = reactive({ baseUrl: ai.baseUrl, model: ai.model, apiKey: '' })
+const cfgSaved = ref(aiReady())
+
+watch(
+  chatMsgs,
+  () => {
+    nextTick(() => {
+      const el = chatLog.value
+      if (el) el.scrollTop = el.scrollHeight
+    })
+  },
+  { deep: true },
+)
+
+function openChat() {
+  chatOpen.value = !chatOpen.value
+  if (chatOpen.value) noteOpen.value = false
+}
+
+function openNotepad() {
+  noteOpen.value = !noteOpen.value
+  if (noteOpen.value) chatOpen.value = false
+}
+
+function saveCfg() {
+  saveConfig({ baseUrl: cfg.baseUrl, model: cfg.model, apiKey: cfg.apiKey })
+  cfgSaved.value = aiReady()
+}
+
+function buildSystem() {
+  return [
+    '你是一位安静的倾听者，正陪用户听完一首曲子。',
+    '要求：不要给建议、不要总结、不要说励志的话、不要连续追问；',
+    '每次只回应一到两句话，语气克制、具体，可以有一点画面感。',
+    `当前场景标签：${tags.value.join('、') || '未标注'}。`,
+  ].join('')
+}
+
+async function sendChat() {
+  const t = chatInput.value.trim()
+  if (!t || chatBusy.value) return
+  if (!aiReady()) {
+    cfgSaved.value = false
+    return
+  }
+  chatInput.value = ''
+  chatMsgs.value.push({ role: 'user', content: t })
+  const msg = reactive({ role: 'assistant', content: '', pending: true, error: '' })
+  chatMsgs.value.push(msg)
+  chatBusy.value = true
+
+  const history = chatMsgs.value
+    .filter((m) => m.content && !m.pending)
+    .slice(-12)
+    .map((m) => ({ role: m.role, content: m.content }))
+
+  chatAbort = new AbortController()
+  try {
+    await chatStream({
+      messages: [{ role: 'system', content: buildSystem() }, ...history],
+      onDelta: (d) => { msg.content += d },
+      signal: chatAbort.signal,
+    })
+  } catch (e) {
+    msg.error = e.message || '对话失败'
+  } finally {
+    msg.pending = false
+    chatBusy.value = false
+    chatAbort = null
+  }
+}
 
 const sessionStart = Date.now()
 let sessionEnd = 0
@@ -214,7 +295,9 @@ async function finalizeSession() {
   const endedAt = sessionEnd || Date.now()
   const durationMs = endedAt - sessionStart
   const noteText = note.value.trim()
-  if (!noteText && durationMs < 15000) return
+  const hasChat = chatMsgs.value.some((m) => m.content)
+  // 太短、也没写字、也没对话过，就不留下空记录
+  if (!noteText && !hasChat && durationMs < 15000) return
 
   let photoThumb = null
   const firstFile = Array.isArray(cur.photoFiles) ? cur.photoFiles[0] : null
@@ -241,6 +324,7 @@ async function finalizeSession() {
       quote: q ? { text: q.text, author: q.author, source: q.source } : null,
       closing: closing.value ? { text: closing.value.text } : null,
       note: noteText,
+      chat: chatMsgs.value.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content })),
       photoThumb,
     })
   } catch (e) {
@@ -255,6 +339,7 @@ function cleanup() {
   clearTimeout(simTimer)
   clearTimeout(closeTimeout)
   clearTimeout(controlsTimer)
+  if (chatAbort) chatAbort.abort()
   stopAudio()
   finalizeSession()
 }
@@ -345,12 +430,13 @@ onBeforeUnmount(cleanup)
       </p>
     </section>
 
-    <footer class="controls" :class="{ show: showControls || noteOpen }">
+    <footer class="controls" :class="{ show: showControls || noteOpen || chatOpen }">
       <span class="tagline">{{ tags.join(' · ') }}</span>
       <div class="btns">
         <button @click="togglePause">{{ paused ? '继续' : '暂停' }}</button>
         <button @click="nextSet">换一组</button>
-        <button @click="noteOpen = !noteOpen">{{ noteOpen ? '收起笔记' : '记一笔' }}</button>
+        <button @click="openNotepad">{{ noteOpen ? '收起笔记' : '记一笔' }}</button>
+        <button @click="openChat">{{ chatOpen ? '收起夜谈' : '夜谈' }}</button>
         <button @click="leave">离开</button>
       </div>
       <span v-if="music" class="mlabel">
@@ -374,6 +460,47 @@ onBeforeUnmount(cleanup)
         placeholder="此刻想到什么，就写在这里。离开时它会存进「心迹」。"
       ></textarea>
       <p class="np-tip">文字只留在这台设备上</p>
+    </aside>
+    <!-- 夜谈：外部 AI 对话（唯一一处 AI 生成文字，需自填接口与 Key） -->
+    <aside v-if="chatOpen" class="chat">
+      <div class="np-head">
+        <span>夜谈</span>
+        <button @click="chatOpen = false">收起</button>
+      </div>
+
+      <template v-if="!cfgSaved">
+        <p class="chat-tip">
+          用自己的接口：Key 只存在这台设备；对话内容会发送给你填写的服务商。
+        </p>
+        <input v-model="cfg.baseUrl" class="chat-ipt" placeholder="接口地址，如 https://api.deepseek.com/v1" />
+        <input v-model="cfg.model" class="chat-ipt" placeholder="模型名，如 deepseek-chat" />
+        <input v-model="cfg.apiKey" class="chat-ipt" type="password" placeholder="API Key（仅存本机）" />
+        <button class="chat-send wide" @click="saveCfg">保存并开始</button>
+      </template>
+
+      <template v-else>
+        <div ref="chatLog" class="chat-log">
+          <p v-if="!chatMsgs.length" class="chat-tip">想说什么都可以，它只会回应一两句。</p>
+          <div v-for="(m, i) in chatMsgs" :key="i" class="msg" :class="m.role">
+            <span v-if="m.role === 'assistant'" class="who">夜谈</span>
+            <p v-if="m.content || m.pending">{{ m.content }}<span v-if="m.pending" class="caret">…</span></p>
+            <p v-if="m.error" class="err">{{ m.error }}</p>
+          </div>
+        </div>
+        <div class="chat-foot">
+          <textarea
+            v-model="chatInput"
+            rows="2"
+            class="chat-ipt"
+            placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"
+            @keydown.enter.exact.prevent="sendChat"
+          ></textarea>
+          <button class="chat-send" :disabled="chatBusy || !chatInput.trim()" @click="sendChat">
+            {{ chatBusy ? '…' : '发送' }}
+          </button>
+        </div>
+        <p class="chat-tip dim">内容由外部 AI 生成，仅本次对话，退出即随心迹存下</p>
+      </template>
     </aside>
   </div>
 </template>
@@ -537,9 +664,10 @@ onBeforeUnmount(cleanup)
   right: 0;
   bottom: 0;
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 34px;
+  gap: 12px 34px;
   padding: 52px 24px 24px;
   font-size: 13px;
   letter-spacing: 0.22em;
@@ -559,12 +687,16 @@ onBeforeUnmount(cleanup)
 }
 .controls .btns {
   display: flex;
-  gap: 6px;
+  flex-wrap: nowrap;
+  justify-content: center;
+  gap: 6px 0;
+  flex-shrink: 0;
 }
 .controls .btns button {
   letter-spacing: 0.22em;
   margin: 0 12px;
   padding: 4px 2px;
+  white-space: nowrap;
   color: inherit;
   border-bottom: 1px solid transparent;
   transition: border-color 0.3s, color 0.3s;
@@ -576,6 +708,12 @@ onBeforeUnmount(cleanup)
 .tagline,
 .mlabel {
   font-size: 12px;
+}
+/* 音乐署名较长，独占一行居中，避免把控制按钮挤成两行 */
+.controls .mlabel {
+  flex: 1 1 100%;
+  justify-content: center;
+  text-align: center;
 }
 /* 随手记：右下浮出的一页便笺，不打断背景与音乐 */
 .notepad {
@@ -635,6 +773,92 @@ onBeforeUnmount(cleanup)
   color: var(--text-soft);
   opacity: 0.75;
 }
+
+/* 夜谈：外部 AI 对话面板，比便笺更高一些 */
+.chat {
+  position: absolute;
+  right: 6vw;
+  bottom: 104px;
+  width: min(380px, 90vw);
+  max-height: min(62vh, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 14px;
+  background: rgba(20, 17, 14, 0.9);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 18px 50px -30px rgba(0, 0, 0, 0.9);
+  animation: chIn 0.8s var(--ease-slow) forwards;
+}
+.chat-log {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+.msg { max-width: 92%; }
+.msg p {
+  font-size: 14px;
+  line-height: 1.9;
+  letter-spacing: 0.03em;
+  white-space: pre-wrap;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.msg.user { align-self: flex-end; }
+.msg.user p { background: rgba(154, 122, 88, 0.22); }
+.msg.assistant p { background: rgba(255, 255, 255, 0.05); }
+.who {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  color: var(--text-soft);
+  margin: 0 0 4px 4px;
+}
+.caret { opacity: 0.6; }
+.msg .err {
+  font-size: 12px;
+  color: #d08a7f;
+  margin-top: 4px;
+  letter-spacing: 0.04em;
+}
+.chat-ipt {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--text);
+  resize: none;
+}
+.chat-ipt:focus { outline: none; border-color: var(--accent); }
+.chat-foot { display: flex; gap: 8px; align-items: flex-end; }
+.chat-send {
+  flex: 0 0 auto;
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 6px 16px;
+  transition: background-color 0.35s, color 0.35s, opacity 0.35s;
+}
+.chat-send:hover:not(:disabled) { background: var(--accent); color: var(--bg-card); }
+.chat-send:disabled { opacity: 0.35; cursor: not-allowed; }
+.chat-send.wide { width: 100%; padding: 8px; }
+.chat-tip {
+  font-size: 11px;
+  line-height: 1.9;
+  letter-spacing: 0.06em;
+  color: var(--text-soft);
+  opacity: 0.8;
+}
+.chat-tip.dim { opacity: 0.55; }
 .mlabel {
   display: inline-flex;
   align-items: center;
@@ -697,6 +921,12 @@ onBeforeUnmount(cleanup)
   .notepad {
     right: 4vw;
     bottom: 190px;
+  }
+  .chat {
+    right: 4vw;
+    bottom: 190px;
+    width: 92vw;
+    max-height: 48vh;
   }
 }
 </style>
