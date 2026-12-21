@@ -26,6 +26,28 @@ const audioLabel = computed(
   () => ({ playing: '正在播放', paused: '已暂停', ended: '曲终', silent: '静默' })[audioState.value],
 )
 
+// 照片铺满策略：算出铺满会裁掉多少，裁切比例 ≤ 阈值就铺满（cover）；
+// 超出阈值则完整显示（contain），空出来的边由同图模糊补齐。
+// 想“永不裁切”把这里改成 0 即可。
+const CROP_TOLERANCE = 0.3
+const fitMode = ref('contain')
+const photoSize = ref({ w: 0, h: 0 })
+
+function updateFit() {
+  const { w, h } = photoSize.value
+  if (!w || !h) return
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const scale = Math.max(vw / w, vh / h)
+  const crop = 1 - Math.min(vw / (w * scale), vh / (h * scale))
+  fitMode.value = crop <= CROP_TOLERANCE ? 'cover' : 'contain'
+}
+
+function onPhotoLoad(e) {
+  photoSize.value = { w: e.target.naturalWidth, h: e.target.naturalHeight }
+  updateFit()
+}
+
 let audioEl = null
 let simTimer = null
 let imgTimer = null
@@ -149,6 +171,7 @@ function leave() {
 }
 
 function cleanup() {
+  window.removeEventListener('resize', updateFit)
   clearInterval(imgTimer)
   clearTimeout(quoteTimer)
   clearTimeout(simTimer)
@@ -168,6 +191,7 @@ onMounted(() => {
     router.replace('/')
     return
   }
+  window.addEventListener('resize', updateFit)
   begin()
 })
 
@@ -185,8 +209,14 @@ onBeforeUnmount(cleanup)
       <template v-if="hasPhoto">
         <!-- 底层：同一张照片放大模糊铺满，填住两侧留白 -->
         <img :src="R.photoUrl" class="photo-blur" alt="" />
-        <!-- 上层：整张照片完整显示，不再裁切 -->
-        <img :src="R.photoUrl" class="photo" alt="" />
+        <!-- 上层：按图片与屏幕比例自动选择铺满或完整显示 -->
+        <img
+          :src="R.photoUrl"
+          class="photo"
+          :class="fitMode"
+          alt=""
+          @load="onPhotoLoad"
+        />
       </template>
       <template v-else>
         <img
@@ -274,16 +304,19 @@ onBeforeUnmount(cleanup)
   opacity: 0;
   transition: opacity 3.5s var(--ease-slow);
 }
-/* 用户照片：完整显示（contain），上下留一点呼吸位，像装裱在暗房里 */
-.bg img.photo {
+/* 用户照片：cover=铺满（裁切在阈值内）；contain=完整显示 + 上下留白 */
+.bg img.photo.cover {
+  object-fit: cover;
+}
+.bg img.photo.contain {
   object-fit: contain;
   padding: 4vh 0;
 }
-/* 底层只留同一张图的极暗氛围光，避免整屏被读成"放大的照片" */
+/* 底层：同一张图放大模糊，给 contain 时补住两侧/上下的空 */
 .bg img.photo-blur {
   object-fit: cover;
-  filter: blur(64px) brightness(0.34) saturate(0.9);
-  transform: scale(1.2);
+  filter: blur(52px) brightness(0.7) saturate(1.05);
+  transform: scale(1.18);
 }
 /* 有照片时遮罩轻一点，让完整照片不至于被压成一格黑 */
 .bg.photo-mode .veil {
