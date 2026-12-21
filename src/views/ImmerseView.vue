@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { store, makeThumb } from '../core/store'
 import { addSession } from '../core/journal'
+import { assetsWithUrls } from '../core/assets'
 import { retrieve } from '../core/retrieve'
 
 const router = useRouter()
@@ -30,7 +31,14 @@ const music = computed(() => R.value?.music)
 const memories = computed(() => R.value?.memories || [])
 const closing = computed(() => R.value?.closing)
 const tags = computed(() => R.value?.tags || [])
-const hasPhoto = computed(() => !!R.value?.photoUrl)
+// 用户照片可以有多张：优先 photoUrls，兼容旧的单张 photoUrl
+const photoUrls = computed(() => {
+  const r = R.value
+  if (!r) return []
+  if (Array.isArray(r.photoUrls) && r.photoUrls.length) return r.photoUrls
+  return r.photoUrl ? [r.photoUrl] : []
+})
+const hasPhoto = computed(() => photoUrls.value.length > 0)
 const audioLabel = computed(
   () => ({ playing: '正在播放', paused: '已暂停', ended: '曲终', silent: '静默' })[audioState.value],
 )
@@ -39,22 +47,28 @@ const audioLabel = computed(
 // 超出阈值则完整显示（contain），空出来的边由同图模糊补齐。
 // 想“永不裁切”把这里改成 0 即可。
 const CROP_TOLERANCE = 0.3
-const fitMode = ref('contain')
-const photoSize = ref({ w: 0, h: 0 })
+const photoIdx = ref(0)
+const photoSizes = ref([]) // [{w,h}]
+const photoFits = ref([]) // ['cover' | 'contain']
 
-function updateFit() {
-  const { w, h } = photoSize.value
-  if (!w || !h) return
+function fitOf(size) {
+  if (!size) return 'contain'
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const scale = Math.max(vw / w, vh / h)
-  const crop = 1 - Math.min(vw / (w * scale), vh / (h * scale))
-  fitMode.value = crop <= CROP_TOLERANCE ? 'cover' : 'contain'
+  const scale = Math.max(vw / size.w, vh / size.h)
+  const crop = 1 - Math.min(vw / (size.w * scale), vh / (size.h * scale))
+  return crop <= CROP_TOLERANCE ? 'cover' : 'contain'
 }
 
-function onPhotoLoad(e) {
-  photoSize.value = { w: e.target.naturalWidth, h: e.target.naturalHeight }
-  updateFit()
+function recomputeFits() {
+  photoFits.value = photoSizes.value.map(fitOf)
+}
+
+function onPhotoLoad(i, e) {
+  const sizes = [...photoSizes.value]
+  sizes[i] = { w: e.target.naturalWidth, h: e.target.naturalHeight }
+  photoSizes.value = sizes
+  recomputeFits()
 }
 
 let audioEl = null
@@ -63,6 +77,7 @@ let imgTimer = null
 let quoteTimer = null
 let closeTimeout = null
 let controlsTimer = null
+let photoTimer = null
 let simStarted = false
 
 function startSim() {
@@ -77,6 +92,13 @@ function begin() {
       imgIndex.value = (imgIndex.value + 1) % Math.max(1, images.value.length)
     }
   }, 9000)
+
+  // 多张照片轮播：9 秒交叉溶解一次
+  if (photoUrls.value.length > 1) {
+    photoTimer = setInterval(() => {
+      if (!paused.value) photoIdx.value = (photoIdx.value + 1) % photoUrls.value.length
+    }, 9000)
+  }
 
   const step = () => {
     if (paused.value) {
@@ -150,13 +172,14 @@ function nextSet() {
     text: cur.text,
     photoTags: cur.photoTags || [],
     memories: store.memories,
+    assets: assetsWithUrls(),
     offset: (cur.offset || 0) + 1,
   })
   store.lastResult = {
     ...nr,
     text: cur.text,
-    photoUrl: cur.photoUrl,
-    photoFile: cur.photoFile,
+    photoUrls: cur.photoUrls,
+    photoFiles: cur.photoFiles,
     photoTags: cur.photoTags,
     offset: (cur.offset || 0) + 1,
   }
@@ -166,12 +189,14 @@ function nextSet() {
 
 function reset() {
   clearInterval(imgTimer)
+  clearInterval(photoTimer)
   clearTimeout(quoteTimer)
   clearTimeout(simTimer)
   clearTimeout(closeTimeout)
   stopAudio()
   simStarted = false
   imgIndex.value = 0
+  photoIdx.value = 0
   quoteIndex.value = 0
   phase.value = 'scene'
 }
@@ -192,8 +217,9 @@ async function finalizeSession() {
   if (!noteText && durationMs < 15000) return
 
   let photoThumb = null
-  if (cur.photoFile) {
-    try { photoThumb = await makeThumb(cur.photoFile) } catch {}
+  const firstFile = Array.isArray(cur.photoFiles) ? cur.photoFiles[0] : null
+  if (firstFile) {
+    try { photoThumb = await makeThumb(firstFile) } catch {}
   }
   const q = quotes.value[quoteIndex.value]
   try {
@@ -223,7 +249,7 @@ async function finalizeSession() {
 }
 
 function cleanup() {
-  window.removeEventListener('resize', updateFit)
+  window.removeEventListener('resize', recomputeFits)
   clearInterval(imgTimer)
   clearTimeout(quoteTimer)
   clearTimeout(simTimer)
@@ -244,7 +270,7 @@ onMounted(() => {
     router.replace('/')
     return
   }
-  window.addEventListener('resize', updateFit)
+  window.addEventListener('resize', recomputeFits)
   begin()
 })
 
@@ -260,16 +286,18 @@ onBeforeUnmount(cleanup)
   >
     <div class="bg" :class="{ 'photo-mode': hasPhoto }">
       <template v-if="hasPhoto">
-        <!-- 底层：同一张照片放大模糊铺满，填住两侧留白 -->
-        <img :src="R.photoUrl" class="photo-blur" alt="" />
-        <!-- 上层：按图片与屏幕比例自动选择铺满或完整显示 -->
-        <img
-          :src="R.photoUrl"
-          class="photo"
-          :class="fitMode"
-          alt=""
-          @load="onPhotoLoad"
-        />
+        <template v-for="(u, i) in photoUrls" :key="u">
+          <!-- 底层：同一张照片放大模糊铺满，填住留白 -->
+          <img :src="u" class="photo-blur" :class="{ on: i === photoIdx }" alt="" />
+          <!-- 上层：按图片与屏幕比例自动选择铺满或完整显示 -->
+          <img
+            :src="u"
+            class="photo"
+            :class="[photoFits[i] || 'contain', { on: i === photoIdx }]"
+            alt=""
+            @load="onPhotoLoad(i, $event)"
+          />
+        </template>
       </template>
       <template v-else>
         <img
@@ -374,6 +402,15 @@ onBeforeUnmount(cleanup)
   transition: opacity 3.5s var(--ease-slow);
 }
 /* 用户照片：cover=铺满（裁切在阈值内）；contain=完整显示 + 上下留白 */
+.bg img.photo,
+.bg img.photo-blur {
+  opacity: 0;
+  transition: opacity 3.5s var(--ease-slow);
+}
+.bg img.photo.on,
+.bg img.photo-blur.on {
+  opacity: 1;
+}
 .bg img.photo.cover {
   object-fit: cover;
 }

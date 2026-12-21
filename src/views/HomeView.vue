@@ -4,14 +4,15 @@ import { useRouter } from 'vue-router'
 import { retrieve, analyzeTags } from '../core/retrieve'
 import { analyzePhoto } from '../core/photoSignal'
 import { store } from '../core/store'
+import { assetsWithUrls } from '../core/assets'
 import { EMOTIONS, SCENES } from '../data/synonyms'
 
 const router = useRouter()
 const text = ref('')
-const photoUrl = ref('')
-const photoFile = ref(null)
+const photos = ref([]) // [{ file, url }]，最多 6 张，进沉浸页后轮播
 const photoTags = ref([])
 const photoHint = ref('')
+const MAX_PHOTOS = 6
 
 // 输入了内容、却一个情绪/场景词都没命中时，提前告知会走默认场景
 const noMatch = computed(() => {
@@ -26,29 +27,42 @@ function addWord(w) {
 }
 
 async function onPhoto(e) {
-  const f = e.target.files?.[0]
-  if (!f) return
-  photoFile.value = f
-  photoUrl.value = URL.createObjectURL(f)
-  const s = await analyzePhoto(f)
-  photoTags.value = s.tags
-  photoHint.value = s.tags.length
-    ? `画面偏${s.warm ? '暖' : '冷'}${s.bright ? '而明亮' : '而低沉'}，已作为参考`
-    : ''
+  const picked = [...(e.target.files || [])].slice(0, MAX_PHOTOS - photos.value.length)
+  e.target.value = ''
+  if (!picked.length) return
+  for (const f of picked) photos.value.push({ file: f, url: URL.createObjectURL(f) })
+  // 只用第一张做画面情绪参考，避免多张互相干扰
+  if (!photoTags.value.length) {
+    const s = await analyzePhoto(photos.value[0].file)
+    photoTags.value = s.tags
+    photoHint.value = s.tags.length
+      ? `画面偏${s.warm ? '暖' : '冷'}${s.bright ? '而明亮' : '而低沉'}，已作为参考`
+      : ''
+  }
+}
+
+function removePhoto(i) {
+  const [gone] = photos.value.splice(i, 1)
+  if (gone) URL.revokeObjectURL(gone.url)
+  if (!photos.value.length) {
+    photoTags.value = []
+    photoHint.value = ''
+  }
 }
 
 function submit() {
-  if (!text.value.trim() && !photoUrl.value) return
+  if (!text.value.trim() && !photos.value.length) return
   const result = retrieve({
     text: text.value,
     photoTags: photoTags.value,
     memories: store.memories,
+    assets: assetsWithUrls(),
   })
   store.lastResult = {
     ...result,
     text: text.value,
-    photoUrl: photoUrl.value,
-    photoFile: photoFile.value,
+    photoUrls: photos.value.map((p) => p.url),
+    photoFiles: photos.value.map((p) => p.file),
     photoTags: photoTags.value,
     offset: 0,
   }
@@ -71,21 +85,26 @@ function submit() {
         <!-- 附照片：只留一个小加号，含义写在 title / aria-label 里 -->
         <label
           class="attach"
-          :title="photoUrl ? '换一张照片' : '附一张照片（可选）'"
-          :aria-label="photoUrl ? '换一张照片' : '附一张照片（可选）'"
+          :title="photos.length ? '再加照片（可多选）' : '附照片（可多选，最多 6 张）'"
+          :aria-label="photos.length ? '再加照片' : '附照片'"
         >
-          <input type="file" accept="image/*" hidden @change="onPhoto" />
+          <input type="file" accept="image/*" multiple hidden @change="onPhoto" />
           <span aria-hidden="true">+</span>
         </label>
-        <button class="enter" :disabled="!text.trim() && !photoUrl" @click="submit">进入</button>
+        <button class="enter" :disabled="!text.trim() && !photos.length" @click="submit">进入</button>
       </div>
     </section>
 
     <p v-if="noMatch" class="no-match">没听出具体的情绪，进入后会先给你一组安静的默认场景。</p>
 
-    <div v-if="photoUrl" class="photo-row">
-      <img :src="photoUrl" class="thumb" alt="所选照片" />
-      <span class="hint">{{ photoHint }}</span>
+    <div v-if="photos.length" class="photo-row">
+      <div class="strip">
+        <div v-for="(p, i) in photos" :key="p.url" class="thumb-wrap">
+          <img :src="p.url" class="thumb" alt="" />
+          <button class="thumb-del" title="移除这张" @click="removePhoto(i)">×</button>
+        </div>
+      </div>
+      <span class="hint">{{ photoHint || `已附 ${photos.length} 张，进入后会缓慢轮播` }}</span>
     </div>
 
     <div class="chip-groups">
@@ -225,6 +244,36 @@ function submit() {
   justify-content: center;
   gap: 14px;
   margin-top: -18px;
+}
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.thumb-wrap {
+  position: relative;
+}
+.thumb-del {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.3s, border-color 0.3s;
+}
+.thumb-del:hover {
+  color: #b5544a;
+  border-color: #b5544a;
 }
 .thumb {
   width: 56px;

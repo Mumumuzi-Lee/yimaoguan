@@ -1,11 +1,20 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { store, addMemory, updateMemory, removeMemory, setPhoto } from '../core/store'
+import {
+  store,
+  addMemory,
+  updateMemory,
+  removeMemory,
+  setPhotos,
+  photosOfMemory,
+  thumbOfMemory,
+} from '../core/store'
 import { EMOTIONS, SCENES } from '../data/synonyms'
 
 const adding = ref(false)
 const editingId = ref(null)      // 正在编辑的回忆 id
 const customInput = ref('')
+const MAX_PHOTOS = 6
 const empty = () => ({ title: '', content: '', emotionTags: [], sceneTags: [], customTags: [] })
 const draft = ref(empty())
 
@@ -24,16 +33,22 @@ function urlOf(blob) {
   return u
 }
 function ensurePhotoUrl(m) {
-  return urlOf(m.photoThumb || m.photo)
+  return urlOf(thumbOfMemory(m))
 }
-function ensureFullPhotoUrl(m) {
-  return urlOf(m.photo)
+function ensureFullPhotoUrl(blob) {
+  return urlOf(blob)
 }
 function revokeAllPhotos() {
   for (const u of urls) URL.revokeObjectURL(u)
   urls.clear()
 }
 onBeforeUnmount(revokeAllPhotos)
+
+// 正在编辑的这条回忆的照片（原图数组）
+const editPhotos = computed(() => {
+  const m = store.memories.find((x) => x.id === editingId.value)
+  return photosOfMemory(m)
+})
 
 const backupText = computed(() => {
   if (!store.lastBackupAt) return '还没备份过'
@@ -87,15 +102,18 @@ async function save() {
   cancel()
 }
 
-async function onPhotoFile(e) {
-  const f = e.target.files?.[0]
-  if (!f || !editingId.value) return
-  await setPhoto(editingId.value, f)
+async function onPhotosPick(e) {
+  const picked = [...(e.target.files || [])]
+  e.target.value = ''
+  if (!picked.length || !editingId.value) return
+  const merged = [...editPhotos.value, ...picked].slice(0, MAX_PHOTOS)
+  await setPhotos(editingId.value, merged)
 }
 
-async function removePhoto() {
+async function removeOnePhoto(i) {
   if (!editingId.value) return
-  await setPhoto(editingId.value, null)
+  const next = editPhotos.value.filter((_, idx) => idx !== i)
+  await setPhotos(editingId.value, next)
 }
 
 function fmt(ts) {
@@ -130,20 +148,25 @@ function fmt(ts) {
       <input v-model="draft.title" class="ipt" placeholder="给它一个名字（可留空）" />
       <textarea v-model="draft.content" class="ipt" rows="4" placeholder="写下来。它只存在这台设备上。"></textarea>
 
-      <!-- 照片（仅编辑模式可加/换/删） -->
+      <!-- 照片（仅编辑模式）：可多张，进入沉浸页后会轮播 -->
       <div v-if="editingId" class="photo-block">
-        <template v-if="store.memories.find(m => m.id === editingId)?.photo">
-          <img :src="ensureFullPhotoUrl(store.memories.find(m => m.id === editingId))" class="thumb" alt="" />
+        <template v-if="editPhotos.length">
+          <div class="photo-list">
+            <div v-for="(p, i) in editPhotos" :key="i" class="photo-item">
+              <img :src="ensureFullPhotoUrl(p)" class="thumb" alt="" />
+              <button class="rm" title="移除这张" @click="removeOnePhoto(i)">×</button>
+            </div>
+          </div>
           <div class="photo-actions">
             <label class="mini-btn">
-              换一张<input type="file" accept="image/*" hidden @change="onPhotoFile" />
+              再加照片<input type="file" accept="image/*" multiple hidden @change="onPhotosPick" />
             </label>
-            <button class="mini-btn ghost" @click="removePhoto">删除照片</button>
+            <span class="photo-cap">{{ editPhotos.length }} / {{ MAX_PHOTOS }} 张</span>
           </div>
         </template>
         <template v-else>
           <label class="mini-btn">
-            ＋ 附照片（可选）<input type="file" accept="image/*" hidden @change="onPhotoFile" />
+            ＋ 附照片（可多选）<input type="file" accept="image/*" multiple hidden @change="onPhotosPick" />
           </label>
         </template>
       </div>
@@ -197,7 +220,7 @@ function fmt(ts) {
           <button class="del" title="删除" @click="removeMemory(m.id)">×</button>
           <button class="edit" title="编辑" @click="startEdit(m)">编辑</button>
         </div>
-        <img v-if="m.photo" :src="ensurePhotoUrl(m)" class="cover" alt="" />
+        <img v-if="thumbOfMemory(m)" :src="ensurePhotoUrl(m)" class="cover" alt="" />
         <h3>{{ m.title || (m.content.length > 8 ? m.content.slice(0, 8) + '…' : m.content) }}</h3>
         <p class="body">{{ m.content }}</p>
         <footer>
@@ -267,7 +290,20 @@ textarea.ipt { resize: vertical; }
 .photo-block .thumb {
   width: 72px; height: 72px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line);
 }
-.photo-actions { display: flex; gap: 8px; }
+.photo-list { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
+.photo-item { position: relative; }
+.photo-item .rm {
+  position: absolute; top: -6px; right: -6px;
+  width: 18px; height: 18px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; line-height: 1;
+  color: var(--text-soft);
+  background: var(--bg-card); border: 1px solid var(--line);
+  transition: color 0.3s, border-color 0.3s;
+}
+.photo-item .rm:hover { color: #b5544a; border-color: #b5544a; }
+.photo-cap { font-size: 12px; color: var(--text-soft); letter-spacing: 0.1em; }
+.photo-actions { display: flex; align-items: center; gap: 12px; }
 .mini-btn {
   display: inline-block;
   font-size: 12px; letter-spacing: 0.1em;

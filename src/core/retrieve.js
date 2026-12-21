@@ -111,21 +111,29 @@ export function analyzeTags(text = '') {
   return hits.sort((a, b) => b.score - a.score)
 }
 
-export function retrieve({ text = '', photoTags = [], memories = [], offset = 0 }) {
+export function retrieve({ text = '', photoTags = [], memories = [], assets = [], offset = 0 }) {
   let tagList = analyzeTags(text).map((h) => h.tag)
   for (const pt of photoTags) if (!tagList.includes(pt)) tagList.push(pt)
   if (!tagList.length) tagList = ['平静', '独处']
   const top = tagList.slice(0, 4)
 
-  const scoreOf = (item) =>
-    [...(item.emotionTags || []), ...(item.sceneTags || [])].filter((t) => top.includes(t)).length
+  // 官方馆藏 + 用户自己的素材一起参与挑选
+  const pool = [...COLLECTION, ...(assets || [])]
+
+  // 自己的素材给一点加权：命中了就更容易被翻出来；完全没标注的不硬挤进来
+  const scoreOf = (item) => {
+    const base = [...(item.emotionTags || []), ...(item.sceneTags || [])].filter((t) =>
+      top.includes(t),
+    ).length
+    return base > 0 && item.isUser ? base + 0.6 : base
+  }
 
   const pick = (type, count) => {
-    const pool = COLLECTION.filter((i) => i.type === type && scoreOf(i) > 0).sort(
+    const scored = pool.filter((i) => i.type === type && scoreOf(i) > 0).sort(
       (a, b) => scoreOf(b) - scoreOf(a),
     )
-    const rest = COLLECTION.filter((i) => i.type === type && scoreOf(i) === 0)
-    const merged = [...pool, ...rest]
+    const rest = pool.filter((i) => i.type === type && scoreOf(i) === 0)
+    const merged = [...scored, ...rest]
     const out = []
     for (let i = 0; i < Math.min(count, merged.length); i++) {
       out.push(merged[(offset + i) % merged.length])

@@ -105,21 +105,45 @@ export async function makeThumb(blob) {
 }
 
 /** 给回忆加/换/删照片。photo 可以是 Blob / File；传 null 表示删除。 */
-export async function setPhoto(id, photo) {
+/** 取一条回忆的照片数组（兼容旧的单张 photo 字段） */
+export function photosOfMemory(m) {
+  if (!m) return []
+  if (Array.isArray(m.photos) && m.photos.length) return m.photos
+  return m.photo ? [m.photo] : []
+}
+
+/** 卡片用的小图：优先第一张缩略图，其次旧 photoThumb，最后原图 */
+export function thumbOfMemory(m) {
+  if (!m) return null
+  if (Array.isArray(m.photoThumbs) && m.photoThumbs[0]) return m.photoThumbs[0]
+  if (m.photoThumb) return m.photoThumb
+  return photosOfMemory(m)[0] || null
+}
+
+/** 重设一条回忆的全部照片（传空数组 = 清空）。逐张生成缩略图。 */
+export async function setPhotos(id, files) {
   const idx = store.memories.findIndex((m) => m.id === id)
   if (idx < 0) return
   const current = store.memories[idx]
-  if (photo) {
-    const thumb = await makeThumb(photo)
-    const next = { ...current, photo }
-    if (thumb) next.photoThumb = thumb
-    else delete next.photoThumb
-    store.memories[idx] = next
-  } else {
-    const { photo: _omit, photoThumb: _omit2, ...rest } = current
-    store.memories[idx] = rest
+  const list = (files || []).filter(Boolean)
+  const thumbs = []
+  for (const f of list) {
+    const t = await makeThumb(f)
+    if (t) thumbs.push(t)
   }
-  try { await idb.put(store.memories[idx]) } catch (e) { console.warn('[store] setPhoto 落盘失败', e) }
+  const { photo: _p, photoThumb: _t, photos: _ps, photoThumbs: _ts, ...rest } = current
+  const next = { ...rest }
+  if (list.length) {
+    next.photos = list
+    if (thumbs.length) next.photoThumbs = thumbs
+  }
+  store.memories[idx] = next
+  try { await idb.put(next) } catch (e) { console.warn('[store] setPhotos 落盘失败', e) }
+}
+
+/** 兼容旧接口：单张照片。传 null 表示删除。 */
+export async function setPhoto(id, photo) {
+  return setPhotos(id, photo ? [photo] : [])
 }
 
 // ── 备份 / 还原 ──
@@ -153,12 +177,13 @@ export async function exportBackup() {
   }
   for (const m of store.memories) {
     // 缩略图不入备份：它随时可由原图重新生成，带上只是白占体积
-    const { photo, photoThumb, ...rest } = m
+    const list = photosOfMemory(m)
+    const { photo, photoThumb, photos, photoThumbs, ...rest } = m
     const rec = { ...rest }
-    if (photo) {
-      try {
-        rec.photoDataURL = await blobToDataURL(photo)
-      } catch {}
+    if (list.length === 1) {
+      try { rec.photoDataURL = await blobToDataURL(list[0]) } catch {}
+    } else if (list.length > 1) {
+      try { rec.photoDataURLs = await Promise.all(list.map(blobToDataURL)) } catch {}
     }
     payload.memories.push(rec)
   }
@@ -192,10 +217,22 @@ export async function importBackup(json) {
   store.memories = []
 
   for (const raw of data.memories) {
-    const { photoDataURL, photoThumb, ...rest } = raw
+    const { photoDataURL, photoDataURLs, photoThumb, photoThumbs, ...rest } = raw
     const rec = { ...rest }
-    if (photoDataURL) {
-      try { rec.photo = dataURLToBlob(photoDataURL) } catch {}
+    let list = []
+    if (Array.isArray(photoDataURLs) && photoDataURLs.length) {
+      list = photoDataURLs.map((u) => { try { return dataURLToBlob(u) } catch { return null } }).filter(Boolean)
+    } else if (photoDataURL) {
+      try { list = [dataURLToBlob(photoDataURL)] } catch {}
+    }
+    if (list.length) {
+      rec.photos = list
+      const thumbs = []
+      for (const b of list) {
+        const t = await makeThumb(b)
+        if (t) thumbs.push(t)
+      }
+      if (thumbs.length) rec.photoThumbs = thumbs
     }
     store.memories.push(rec)
     try { await idb.put(rec) } catch {}
