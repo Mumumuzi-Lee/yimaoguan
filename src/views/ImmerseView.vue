@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { store } from '../core/store'
+import { store, makeThumb } from '../core/store'
+import { addSession } from '../core/journal'
 import { retrieve } from '../core/retrieve'
 
 const router = useRouter()
@@ -14,6 +15,14 @@ const quoteIndex = ref(0)
 const showControls = ref(false)
 // silent=无音乐 / playing=响着 / paused=暂停 / ended=曲终仪式中
 const audioState = ref('silent')
+
+// 随手记：边听边写，退出时随这段心迹一起存档
+const note = ref('')
+const noteOpen = ref(false)
+
+const sessionStart = Date.now()
+let sessionEnd = 0
+let sessionSaved = false
 
 const quotes = computed(() => R.value?.quotes || [])
 const images = computed(() => R.value?.images || [])
@@ -105,6 +114,7 @@ function begin() {
 function startClosing() {
   if (phase.value !== 'scene') return
   phase.value = 'closing'
+  sessionEnd = Date.now()
   audioState.value = 'ended'
   stopAudio()
   clearTimeout(simTimer)
@@ -146,6 +156,7 @@ function nextSet() {
     ...nr,
     text: cur.text,
     photoUrl: cur.photoUrl,
+    photoFile: cur.photoFile,
     photoTags: cur.photoTags,
     offset: (cur.offset || 0) + 1,
   }
@@ -170,6 +181,47 @@ function leave() {
   router.replace('/')
 }
 
+/** 把这一场存成一段心迹；太短又没写字的直接丢掉，避免刷出一堆空记录 */
+async function finalizeSession() {
+  if (sessionSaved) return
+  sessionSaved = true
+  const cur = R.value || {}
+  const endedAt = sessionEnd || Date.now()
+  const durationMs = endedAt - sessionStart
+  const noteText = note.value.trim()
+  if (!noteText && durationMs < 15000) return
+
+  let photoThumb = null
+  if (cur.photoFile) {
+    try { photoThumb = await makeThumb(cur.photoFile) } catch {}
+  }
+  const q = quotes.value[quoteIndex.value]
+  try {
+    await addSession({
+      startedAt: sessionStart,
+      endedAt,
+      durationMs,
+      text: cur.text || '',
+      tags: [...tags.value],
+      photoTags: [...(cur.photoTags || [])],
+      music: music.value
+        ? {
+            title: music.value.title,
+            author: music.value.author,
+            source: music.value.source,
+            license: music.value.license,
+          }
+        : null,
+      quote: q ? { text: q.text, author: q.author, source: q.source } : null,
+      closing: closing.value ? { text: closing.value.text } : null,
+      note: noteText,
+      photoThumb,
+    })
+  } catch (e) {
+    console.warn('[immerse] 心迹保存失败', e)
+  }
+}
+
 function cleanup() {
   window.removeEventListener('resize', updateFit)
   clearInterval(imgTimer)
@@ -178,6 +230,7 @@ function cleanup() {
   clearTimeout(closeTimeout)
   clearTimeout(controlsTimer)
   stopAudio()
+  finalizeSession()
 }
 
 function onMove() {
@@ -264,11 +317,12 @@ onBeforeUnmount(cleanup)
       </p>
     </section>
 
-    <footer class="controls" :class="{ show: showControls }">
+    <footer class="controls" :class="{ show: showControls || noteOpen }">
       <span class="tagline">{{ tags.join(' · ') }}</span>
       <div class="btns">
         <button @click="togglePause">{{ paused ? '继续' : '暂停' }}</button>
         <button @click="nextSet">换一组</button>
+        <button @click="noteOpen = !noteOpen">{{ noteOpen ? '收起笔记' : '记一笔' }}</button>
         <button @click="leave">离开</button>
       </div>
       <span v-if="music" class="mlabel">
@@ -278,6 +332,21 @@ onBeforeUnmount(cleanup)
       </span>
       <span v-else class="mlabel">当前无匹配音乐 · 纯静默</span>
     </footer>
+
+    <!-- 边听边写：写下的字会随这一场一起存进「心迹」 -->
+    <aside v-if="noteOpen" class="notepad">
+      <div class="np-head">
+        <span>随手记</span>
+        <button @click="noteOpen = false">收起</button>
+      </div>
+      <textarea
+        v-model="note"
+        rows="6"
+        class="np-input"
+        placeholder="此刻想到什么，就写在这里。离开时它会存进「心迹」。"
+      ></textarea>
+      <p class="np-tip">文字只留在这台设备上</p>
+    </aside>
   </div>
 </template>
 
@@ -471,6 +540,64 @@ onBeforeUnmount(cleanup)
 .mlabel {
   font-size: 12px;
 }
+/* 随手记：右下浮出的一页便笺，不打断背景与音乐 */
+.notepad {
+  position: absolute;
+  right: 6vw;
+  bottom: 104px;
+  width: min(340px, 86vw);
+  padding: 14px 18px 12px;
+  background: rgba(20, 17, 14, 0.84);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 18px 50px -30px rgba(0, 0, 0, 0.9);
+  animation: chIn 0.8s var(--ease-slow) forwards;
+}
+.np-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12px;
+  letter-spacing: 0.24em;
+  color: var(--text-soft);
+  margin-bottom: 10px;
+}
+.np-head button {
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: var(--text-soft);
+  transition: color 0.3s;
+}
+.np-head button:hover {
+  color: var(--text);
+}
+.np-input {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.9;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  resize: vertical;
+}
+.np-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.np-input::placeholder {
+  color: var(--text-soft);
+  opacity: 0.7;
+}
+.np-tip {
+  margin-top: 8px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--text-soft);
+  opacity: 0.75;
+}
 .mlabel {
   display: inline-flex;
   align-items: center;
@@ -529,6 +656,10 @@ onBeforeUnmount(cleanup)
     gap: 10px;
     padding: 44px 16px 18px;
     text-align: center;
+  }
+  .notepad {
+    right: 4vw;
+    bottom: 190px;
   }
 }
 </style>

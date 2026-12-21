@@ -9,6 +9,7 @@ import { EMOTIONS, SCENES } from '../data/synonyms'
 const router = useRouter()
 const text = ref('')
 const photoUrl = ref('')
+const photoFile = ref(null)
 const photoTags = ref([])
 const photoHint = ref('')
 
@@ -27,6 +28,7 @@ function addWord(w) {
 async function onPhoto(e) {
   const f = e.target.files?.[0]
   if (!f) return
+  photoFile.value = f
   photoUrl.value = URL.createObjectURL(f)
   const s = await analyzePhoto(f)
   photoTags.value = s.tags
@@ -46,6 +48,7 @@ function submit() {
     ...result,
     text: text.value,
     photoUrl: photoUrl.value,
+    photoFile: photoFile.value,
     photoTags: photoTags.value,
     offset: 0,
   }

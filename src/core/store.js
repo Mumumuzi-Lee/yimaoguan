@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import * as idb from './idb'
+import { journal } from './journal'
 import { SEED_MEMORIES } from '../data/memories'
 
 const LEGACY_KEY = 'yimaoguan_memories_v1'
@@ -83,7 +84,7 @@ export async function removeMemory(id) {
  * 书架卡片只需要小图，避免每次刷新都解码几 MB 的原图。
  * 失败（旧浏览器 / 无 canvas）返回 null，调用方回退到原图。
  */
-async function makeThumb(blob) {
+export async function makeThumb(blob) {
   try {
     if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') return null
     const bmp = await createImageBitmap(blob)
@@ -145,9 +146,10 @@ export function dataURLToBlob(url) {
 
 export async function exportBackup() {
   const payload = {
-    version: 1,
+    version: 2,
     exportedAt: Date.now(),
     memories: [],
+    sessions: [],
   }
   for (const m of store.memories) {
     // 缩略图不入备份：它随时可由原图重新生成，带上只是白占体积
@@ -159,6 +161,17 @@ export async function exportBackup() {
       } catch {}
     }
     payload.memories.push(rec)
+  }
+  // 心迹：缩略图要留（原图不在心迹里），转成 dataURL 一起带走
+  for (const s of journal.sessions) {
+    const { photoThumb, ...rest } = s
+    const rec = { ...rest }
+    if (photoThumb) {
+      try {
+        rec.photoThumbDataURL = await blobToDataURL(photoThumb)
+      } catch {}
+    }
+    payload.sessions.push(rec)
   }
   return JSON.stringify(payload, null, 2)
 }
@@ -187,5 +200,20 @@ export async function importBackup(json) {
     store.memories.push(rec)
     try { await idb.put(rec) } catch {}
   }
+
+  // 心迹：v1 备份没有 sessions 字段，按空处理
+  try { await idb.clearStore(idb.SESSIONS) } catch {}
+  journal.sessions = []
+  for (const raw of data.sessions || []) {
+    const { photoThumbDataURL, ...rest } = raw
+    const rec = { ...rest }
+    if (photoThumbDataURL) {
+      try { rec.photoThumb = dataURLToBlob(photoThumbDataURL) } catch {}
+    }
+    journal.sessions.push(rec)
+    try { await idb.putIn(idb.SESSIONS, rec) } catch {}
+  }
+  journal.sessions.sort((a, b) => b.startedAt - a.startedAt)
+
   return store.memories.length
 }
