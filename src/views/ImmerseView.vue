@@ -109,7 +109,6 @@ let sessionSaved = false
 const quotes = computed(() => R.value?.quotes || [])
 const images = computed(() => R.value?.images || [])
 const music = computed(() => R.value?.music)
-const memories = computed(() => R.value?.memories || [])
 const closing = computed(() => R.value?.closing)
 const tags = computed(() => R.value?.tags || [])
 // 用户照片可以有多张：优先 photoUrls，兼容旧的单张 photoUrl
@@ -411,12 +410,6 @@ onBeforeUnmount(cleanup)
           —— {{ quotes[quoteIndex].author }} · {{ quotes[quoteIndex].source }}
         </p>
       </div>
-
-      <aside v-if="memories.length" class="memory-card">
-        <p class="mc-cap">你的回忆</p>
-        <h3>{{ memories[0].title || memories[0].content.slice(0, 10) }}</h3>
-        <p class="mc-body">{{ memories[0].content }}</p>
-      </aside>
     </section>
 
     <section v-if="phase !== 'scene'" class="closing-layer">
@@ -608,35 +601,6 @@ onBeforeUnmount(cleanup)
   opacity: 0;
   animation: chIn 1.4s var(--ease-slow) forwards;
   animation-delay: 2.4s;
-}
-.memory-card {
-  position: absolute;
-  right: 8vw;
-  bottom: 15vh;
-  max-width: 300px;
-  padding: 18px 22px;
-  border: 1px solid var(--line);
-  background: rgba(20, 17, 14, 0.4);
-  opacity: 0;
-  animation: chIn 2.2s var(--ease-slow) forwards;
-  animation-delay: 5.5s;
-}
-.mc-cap {
-  font-size: 12px;
-  letter-spacing: 0.3em;
-  color: var(--accent);
-  margin-bottom: 8px;
-}
-.memory-card h3 {
-  font-size: 16px;
-  letter-spacing: 0.1em;
-  margin-bottom: 6px;
-  font-weight: 500;
-}
-.mc-body {
-  font-size: 13px;
-  line-height: 1.9;
-  color: var(--text-soft);
 }
 .closing-layer {
   position: absolute;
@@ -897,15 +861,10 @@ onBeforeUnmount(cleanup)
   }
 }
 
-/* 窄屏：回忆卡回到文档流排在短句下方，不再压住文字；控制条改为纵向 */
+/* 窄屏：场景区留白收窄，控制条改为纵向 */
 @media (max-width: 900px) {
   .scene-layer {
     padding: 10vh 8vw 20vh;
-  }
-  .memory-card {
-    position: static;
-    max-width: none;
-    align-self: stretch;
   }
 }
 @media (max-width: 720px) {

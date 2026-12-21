@@ -111,9 +111,24 @@ export function analyzeTags(text = '') {
   return hits.sort((a, b) => b.score - a.score)
 }
 
+// 没听出情绪时的兜底场景：先用一组明亮的画面，
+// 否则默认标签一旦落到「雨夜 / 深夜」，整页会黑得让人以为坏了。
+// 只比文件名：file 会带上 base 前缀（/yimaoguan/scenes/...），不做全路径匹配。
+const BRIGHT_FILES = ['dawn.jpg', 'sea.jpg', 'highland.jpg', 'peak.jpg', 'cafe.jpg', 'snow.jpg']
+
+function rotate(list, count, offset = 0) {
+  if (!list.length) return []
+  const n = Math.min(count, list.length)
+  const out = []
+  for (let i = 0; i < n; i++) out.push(list[(offset + i) % list.length])
+  return out
+}
+
 export function retrieve({ text = '', photoTags = [], memories = [], assets = [], offset = 0 }) {
   let tagList = analyzeTags(text).map((h) => h.tag)
   for (const pt of photoTags) if (!tagList.includes(pt)) tagList.push(pt)
+  // 完全没听出情绪 → 走兜底：默认标签 + 明亮场景
+  const fallback = tagList.length === 0
   if (!tagList.length) tagList = ['平静', '独处']
   const top = tagList.slice(0, 4)
 
@@ -153,10 +168,20 @@ export function retrieve({ text = '', photoTags = [], memories = [], assets = []
     .map((x) => x.m)
     .slice(0, 2)
 
+  const images = fallback
+    ? rotate(
+        pool.filter(
+          (i) => i.type === '图片' && BRIGHT_FILES.some((f) => String(i.file).endsWith(f)),
+        ),
+        4,
+        offset,
+      )
+    : pick('图片', 4)
+
   return {
     tags: top,
     music: pick('音乐', 1)[0] || null,
-    images: pick('图片', 4),
+    images,
     quotes: pick('短句', 3),
     closing: pick('落幕句', 1)[0] || null,
     memories: matchedMemories,
