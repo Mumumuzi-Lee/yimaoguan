@@ -35,9 +35,7 @@ async function onPhoto(e) {
   if (!photoTags.value.length) {
     const s = await analyzePhoto(photos.value[0].file)
     photoTags.value = s.tags
-    photoHint.value = s.tags.length
-      ? `画面偏${s.warm ? '暖' : '冷'}${s.bright ? '而明亮' : '而低沉'}，已作为参考`
-      : ''
+    photoHint.value = s.tags.length ? `${s.label}，已作为参考` : ''
   }
 }
 

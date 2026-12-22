@@ -60,6 +60,13 @@ function normalize(text) {
   return t
 }
 
+// 高频虚词不成对进索引，避免「今天 / 一个 / 自己」这类噪声蹭分
+const STOP_BIGRAMS = new Set([
+  '今天', '明天', '昨天', '现在', '时候', '一个', '自己', '什么', '怎么', '因为',
+  '所以', '但是', '可是', '不过', '就是', '还是', '然后', '这样', '那样', '真的',
+  '觉得', '感觉', '有点', '一些', '一下', '已经', '一直', '开始', '以后', '之前',
+])
+
 // 中文双字切分——对任意输入按连续两字滑窗，补齐词典没覆盖的表达
 function bigrams(text) {
   const t = String(text).trim()
@@ -67,8 +74,10 @@ function bigrams(text) {
   const out = new Set()
   for (let i = 0; i <= t.length - 2; i++) {
     const bi = t.slice(i, i + 2)
-    // 跳过纯标点 / 纯空白
-    if (/[\u4e00-\u9fa5a-zA-Z0-9]/.test(bi)) out.add(bi)
+    // 跳过纯标点 / 纯空白 / 高频虚词
+    if (!/[\u4e00-\u9fa5a-zA-Z0-9]/.test(bi)) continue
+    if (STOP_BIGRAMS.has(bi)) continue
+    out.add(bi)
   }
   return [...out]
 }
@@ -86,29 +95,78 @@ const BIGRAM_INDEX = (() => {
   return idx
 })()
 
+// ── 语义修饰：否定 / 程度 / 转折 / 位置 ───────────────────
+const NEGATORS = ['不怎么', '谈不上', '并不', '没有', '不再', '不是', '不会', '不', '没', '别', '未']
+const WEAK_DEG = ['有点', '有些', '稍微', '略微', '略', '一丝', '一点点', '稍稍', '些许', '还算']
+const STRONG_DEG = ['特别', '非常', '十分', '极其', '超级', '受不了', '要命', '死了', '极了', '太', '很', '巨', '贼', '爆']
+const CONTRAST_RE = /(但是|但|可是|不过|然而|却|只是)/g
+// 「不难过」这一类别扭过来：否定后落到更接近的状态
+const NEG_INVERT = {
+  伤感: '平静',
+  疲惫: '平静',
+  委屈: '平静',
+  怅惘: '平静',
+  孤独: '独处',
+  遗憾: '释然',
+  思念: '平静',
+}
+
 // 检索引擎。上层只依赖本接口；后续要换向量实现，页面代码不动。
 export function analyzeTags(text = '') {
   const t = normalize(text)
   if (!t.trim()) return []
-  const hits = []
   const inputBigrams = new Set(bigrams(t))
 
+  // 转折词之后才是重点
+  let lastContrast = -1
+  for (const m of t.matchAll(CONTRAST_RE)) lastContrast = m.index
+
+  const scores = new Map()
+  const inverted = new Map()
+  const negated = new Set()
+  const add = (tag, s) => scores.set(tag, (scores.get(tag) || 0) + s)
+
   for (const [tag, words] of Object.entries(SYNONYMS)) {
-    let score = 0
-    // 1. 直接包含标签名（2 分）
-    if (t.includes(tag)) score += 2
-    // 2. 包含同义词（按长度加权，越长越具体权重越高）
-    for (const w of words) if (t.includes(w)) score += Math.max(1, w.length * 0.5)
-    // 3. 双字切分匹配（0.6 分 / 每对）——兜底
-    const tagBigrams = BIGRAM_INDEX.get(tag)
-    if (tagBigrams) {
+    const seen = new Set()
+    for (const w of [tag, ...words]) {
+      if (!w || seen.has(w)) continue
+      seen.add(w)
+      const i = t.indexOf(w)
+      if (i < 0) continue
+      const pre = t.slice(Math.max(0, i - 4), i)
+      // 否定：命中词前面紧贴否定词 → 不计分，必要时转投更接近的标签
+      if (NEGATORS.some((n) => pre.endsWith(n))) {
+        negated.add(tag)
+        const to = NEG_INVERT[tag]
+        if (to) inverted.set(to, (inverted.get(to) || 0) + 1)
+        continue
+      }
+      let s = Math.max(1, w.length * 0.5)
+      if (STRONG_DEG.some((d) => pre.endsWith(d))) s *= 1.5
+      else if (WEAK_DEG.some((d) => pre.endsWith(d))) s *= 0.6
+      // 句尾 8 字内的话语重心偏后
+      if (i + w.length >= t.length - 8) s *= 1.2
+      if (lastContrast >= 0 && i > lastContrast) s *= 1.4
+      add(tag, s)
+    }
+  }
+
+  // 双字兜底只在「一个词都没命中」时启用，避免「今天 / 一个」这类碎片拼出假标签
+  if (!scores.size) {
+    for (const [tag, tagBigrams] of BIGRAM_INDEX) {
+      if (negated.has(tag)) continue
       let overlap = 0
       for (const bi of inputBigrams) if (tagBigrams.has(bi)) overlap++
-      if (overlap >= 2) score += overlap * 0.6
+      if (overlap >= 2) add(tag, overlap * 0.4)
     }
-    if (score > 0) hits.push({ tag, score })
   }
-  return hits.sort((a, b) => b.score - a.score)
+
+  for (const [tag, n] of inverted) add(tag, n)
+
+  return [...scores]
+    .filter(([, s]) => s > 0)
+    .map(([tag, score]) => ({ tag, score }))
+    .sort((a, b) => b.score - a.score)
 }
 
 // 没听出情绪时的兜底场景：先用一组明亮的画面，
