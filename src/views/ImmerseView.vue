@@ -5,6 +5,7 @@ import { store, makeThumb } from '../core/store'
 import { addSession } from '../core/journal'
 import { assetsWithUrls } from '../core/assets'
 import { retrieve } from '../core/retrieve'
+import { COLLECTION } from '../data/collection'
 import { ai, aiReady, saveConfig, chatStream } from '../core/ai'
 
 const router = useRouter()
@@ -109,6 +110,20 @@ let sessionSaved = false
 const quotes = computed(() => R.value?.quotes || [])
 const images = computed(() => R.value?.images || [])
 const music = computed(() => R.value?.music)
+// 曲目切换：默认用检索选出的那首，用户可点「换一首」改选（官方曲目 + 自己上传的音乐）
+const musicPick = ref(null)
+const pickerOpen = ref(false)
+const currentMusic = computed(() => musicPick.value || music.value)
+const musicList = computed(() => {
+  const official = COLLECTION.filter((i) => i.type === '音乐')
+  const mine = assetsWithUrls().filter((i) => i.type === '音乐')
+  return [...official, ...mine]
+})
+const musicCredit = computed(() => {
+  const m = currentMusic.value
+  if (!m) return ''
+  return [m.title, m.author, m.source, m.license].filter(Boolean).join(' · ')
+})
 const closing = computed(() => R.value?.closing)
 const tags = computed(() => R.value?.tags || [])
 // 用户照片可以有多张：优先 photoUrls，兼容旧的单张 photoUrl
@@ -192,25 +207,52 @@ function begin() {
   }
   quoteTimer = setTimeout(step, 13000)
 
-  if (music.value?.file) {
-    audioEl = new Audio(music.value.file)
-    audioEl.volume = 0.55
-    audioEl.addEventListener('ended', startClosing)
-    audioEl.addEventListener('error', () => {
-      audioEl = null
-      audioState.value = 'silent'
-      startSim()
-    })
-    audioEl.play().then(() => {
-      audioState.value = 'playing'
-    }).catch(() => {
-      audioEl = null
-      audioState.value = 'silent'
-      startSim()
-    })
+  if (currentMusic.value?.file) {
+    playTrack(currentMusic.value)
   } else {
     startSim()
   }
+}
+
+// 播放一首曲目：抽出来，供首次进入与「换一首」共用
+function playTrack(track) {
+  stopAudio()
+  if (!track?.file) {
+    audioState.value = 'silent'
+    startSim()
+    return
+  }
+  audioEl = new Audio(track.file)
+  audioEl.volume = 0.55
+  audioEl.addEventListener('ended', startClosing)
+  audioEl.addEventListener('error', () => {
+    audioEl = null
+    audioState.value = 'silent'
+    startSim()
+  })
+  // 暂停状态下换曲，只加载不播
+  if (paused.value) {
+    audioState.value = 'paused'
+    return
+  }
+  audioEl.play().then(() => {
+    audioState.value = 'playing'
+  }).catch(() => {
+    audioEl = null
+    audioState.value = 'silent'
+    startSim()
+  })
+}
+
+// 用户自己挑一首；不打断页面，只换声音
+function switchMusic(track) {
+  if (phase.value !== 'scene') return
+  pickerOpen.value = false
+  if (currentMusic.value?.file === track.file) return
+  musicPick.value = track
+  clearTimeout(simTimer)
+  simStarted = false
+  playTrack(track)
 }
 
 function startClosing() {
@@ -275,6 +317,8 @@ function reset() {
   clearTimeout(closeTimeout)
   stopAudio()
   simStarted = false
+  musicPick.value = null
+  pickerOpen.value = false
   imgIndex.value = 0
   photoIdx.value = 0
   quoteIndex.value = 0
@@ -312,12 +356,12 @@ async function finalizeSession() {
       text: cur.text || '',
       tags: [...tags.value],
       photoTags: [...(cur.photoTags || [])],
-      music: music.value
+      music: currentMusic.value
         ? {
-            title: music.value.title,
-            author: music.value.author,
-            source: music.value.source,
-            license: music.value.license,
+            title: currentMusic.value.title,
+            author: currentMusic.value.author,
+            source: currentMusic.value.source,
+            license: currentMusic.value.license,
           }
         : null,
       quote: q ? { text: q.text, author: q.author, source: q.source } : null,
@@ -423,22 +467,40 @@ onBeforeUnmount(cleanup)
       </p>
     </section>
 
-    <footer class="controls" :class="{ show: showControls || noteOpen || chatOpen }">
+    <footer class="controls" :class="{ show: showControls || noteOpen || chatOpen || pickerOpen }">
       <span class="tagline">{{ tags.join(' · ') }}</span>
       <div class="btns">
         <button @click="togglePause">{{ paused ? '继续' : '暂停' }}</button>
         <button @click="nextSet">换一组</button>
+        <button v-if="musicList.length > 1" @click="pickerOpen = !pickerOpen">
+          {{ pickerOpen ? '收起曲目' : '换一首' }}
+        </button>
         <button @click="openNotepad">{{ noteOpen ? '收起笔记' : '记一笔' }}</button>
         <button @click="openChat">{{ chatOpen ? '收起夜谈' : '夜谈' }}</button>
         <button @click="leave">离开</button>
       </div>
-      <span v-if="music" class="mlabel">
+      <span v-if="currentMusic" class="mlabel">
         <span class="dot" :class="audioState" aria-hidden="true"></span>
         <span>{{ audioLabel }}</span>
-        <span>{{ music.title }} · {{ music.author }} · {{ music.source }} · {{ music.license }}</span>
+        <span>{{ musicCredit }}</span>
       </span>
       <span v-else class="mlabel">当前无匹配音乐 · 纯静默</span>
     </footer>
+
+    <!-- 换一首：只换声音，不换画面与文字 -->
+    <aside v-if="pickerOpen" class="picker">
+      <p class="pk-cap">换一首</p>
+      <button
+        v-for="t in musicList"
+        :key="t.file"
+        class="pk-item"
+        :class="{ on: t.file === currentMusic?.file }"
+        @click="switchMusic(t)"
+      >
+        <span class="pk-title">{{ t.title }}</span>
+        <span class="pk-meta">{{ t.isUser ? '我的素材' : t.author }}</span>
+      </button>
+    </aside>
 
     <!-- 边听边写：写下的字会随这一场一起存进「心迹」 -->
     <aside v-if="noteOpen" class="notepad">
@@ -679,6 +741,61 @@ onBeforeUnmount(cleanup)
   justify-content: center;
   text-align: center;
 }
+/* 换一首：控制条上方一列曲目，只换声音不换画面 */
+.picker {
+  position: absolute;
+  right: 6vw;
+  bottom: 132px;
+  width: 300px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 12px 14px 10px;
+  background: rgba(20, 17, 14, 0.86);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 18px 50px -30px rgba(0, 0, 0, 0.9);
+  animation: chIn 0.6s var(--ease-slow) forwards;
+  text-align: left;
+}
+.pk-cap {
+  font-size: 12px;
+  letter-spacing: 0.24em;
+  color: var(--text-soft);
+  margin-bottom: 6px;
+}
+.pk-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 8px 4px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--text-soft);
+  border-bottom: 1px solid transparent;
+  transition: color 0.3s, border-color 0.3s;
+}
+.pk-title {
+  flex: 1 1 60%;
+  min-width: 0;
+}
+.pk-item:hover {
+  color: var(--text);
+  border-color: var(--line);
+}
+.pk-item.on {
+  color: var(--text);
+}
+.pk-item.on .pk-meta {
+  color: var(--accent);
+}
+.pk-meta {
+  font-size: 12px;
+  opacity: 0.7;
+  white-space: nowrap;
+}
 /* 随手记：右下浮出的一页便笺，不打断背景与音乐 */
 .notepad {
   position: absolute;
@@ -876,6 +993,24 @@ onBeforeUnmount(cleanup)
     gap: 10px;
     padding: 44px 16px 18px;
     text-align: center;
+  }
+  /* 按钮变多后，小屏收紧字距与间距，保证「离开」不被挤出屏幕 */
+  .controls .btns {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    max-width: 100%;
+  }
+  .controls .btns button {
+    margin: 0 7px;
+    letter-spacing: 0.12em;
+    font-size: 12px;
+  }
+  .picker {
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    width: min(320px, 86vw);
+    bottom: 176px;
   }
   .notepad {
     right: 4vw;
