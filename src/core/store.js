@@ -1,7 +1,6 @@
 import { reactive } from 'vue'
 import * as idb from './idb'
 import { journal } from './journal'
-import { SEED_MEMORIES } from '../data/memories'
 
 const LEGACY_KEY = 'yimaoguan_memories_v1'
 const LAST_BACKUP_KEY = 'yimaoguan_last_backup_at'
@@ -38,15 +37,13 @@ export const ready = (async () => {
         localStorage.removeItem(LEGACY_KEY + '_backup') // 历史误写，清掉
         return
       }
-      // 全新设备 → 注入种子
-      const seeds = SEED_MEMORIES()
-      store.memories = seeds
-      for (const m of seeds) await idb.put(m)
+      // 全新设备 → 保持空书架，由用户写下第一条（不放任何示例回忆）
+      store.memories = []
     } catch (e) {
       console.warn('[store] IndexedDB 初始化失败，降级到内存：', e)
       // IndexedDB 不可用时（隐私模式 / 旧浏览器）仍能跑，只是刷新丢数据
       const raw = localStorage.getItem(LEGACY_KEY)
-      store.memories = raw ? JSON.parse(raw) : SEED_MEMORIES()
+      store.memories = raw ? JSON.parse(raw) : []
     }
   })()
   _readyPromise.then(() => { store.ready = true })
