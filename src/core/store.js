@@ -4,6 +4,8 @@ import { journal } from './journal'
 
 const LEGACY_KEY = 'yimaoguan_memories_v1'
 const LAST_BACKUP_KEY = 'yimaoguan_last_backup_at'
+// 旧版本内置过的示例回忆 id，加载时清掉（新设备本来就没有）
+const LEGACY_SEED_IDS = new Set(['seed-1', 'seed-2', 'seed-3'])
 
 export const store = reactive({
   memories: [],
@@ -16,13 +18,23 @@ try {
   store.lastBackupAt = Number(localStorage.getItem(LAST_BACKUP_KEY)) || 0
 } catch {}
 
-// ── 初始化：IndexedDB → localStorage 迁移 → 种子数据 ──
+// ── 初始化：IndexedDB → 清理旧版示例 → localStorage 迁移 → 空状态 ──
 let _readyPromise = null
 export const ready = (async () => {
   if (_readyPromise) return _readyPromise
   _readyPromise = (async () => {
     try {
       const saved = await idb.getAll()
+      // 早期版本给全新设备塞过 3 条示例回忆（seed-1..3）。这里做一次性清理，
+      // 否则老设备会一直带着不属于自己的数据，与"只存你写下的"矛盾。
+      const legacy = (saved || []).filter((m) => LEGACY_SEED_IDS.has(m.id))
+      if (legacy.length) {
+        for (const m of legacy) {
+          try { await idb.remove(m.id) } catch {}
+        }
+        store.memories = (saved || []).filter((m) => !LEGACY_SEED_IDS.has(m.id))
+        return
+      }
       if (saved && saved.length) {
         store.memories = saved
         return
