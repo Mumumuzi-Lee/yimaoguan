@@ -12,3 +12,6 @@ dist/
 .trae-html-share-packages/
 .screenshots/
 sleep-assist/
+
+# Office 打开文档时生成的锁文件
+~$*
