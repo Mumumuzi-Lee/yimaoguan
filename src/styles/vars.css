@@ -3,7 +3,7 @@
     "Source Han Serif SC", "SimSun", Georgia, "Times New Roman", serif;
   --ease-slow: cubic-bezier(0.22, 0.61, 0.36, 1);
 
-  /* 纸幕（书架 / 素材库 / 检索） */
+  /* 纸幕（心迹 / 素材库 / 检索） */
   --bg: #f5f1e8;
   --bg-card: #fbf8f0;
   --text: #2b2926;

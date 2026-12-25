@@ -69,7 +69,6 @@ async function onImport(e) {
     <router-link to="/" class="wordmark">忆锚馆</router-link>
     <div class="navlinks">
       <router-link to="/">检索</router-link>
-      <router-link to="/shelf">书架</router-link>
       <router-link to="/journal">心迹</router-link>
       <router-link to="/library">素材库</router-link>
       <span class="sep" aria-hidden="true">·</span>

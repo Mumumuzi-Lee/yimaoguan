@@ -37,7 +37,7 @@ export const ready = (async () => {
         localStorage.removeItem(LEGACY_KEY + '_backup') // 历史误写，清掉
         return
       }
-      // 全新设备 → 保持空书架，由用户写下第一条（不放任何示例回忆）
+      // 全新设备 → 保持空心迹，由用户写下第一条（不放任何示例回忆）
       store.memories = []
     } catch (e) {
       console.warn('[store] IndexedDB 初始化失败，降级到内存：', e)
@@ -78,7 +78,7 @@ export async function removeMemory(id) {
 
 /**
  * 生成缩略图：长边 720 的 JPEG。
- * 书架卡片只需要小图，避免每次刷新都解码几 MB 的原图。
+ * 列表卡片只需要小图，避免每次刷新都解码几 MB 的原图。
  * 失败（旧浏览器 / 无 canvas）返回 null，调用方回退到原图。
  */
 export async function makeThumb(blob) {
@@ -143,6 +143,51 @@ export async function setPhoto(id, photo) {
   return setPhotos(id, photo ? [photo] : [])
 }
 
+// ── 心迹（自动归档的一次停留）的编辑与照片 ──
+// 心迹与回忆分表存储，但页面已合并：这里提供同样的编辑能力，写回 SESSIONS 表。
+
+export function photosOfSession(s) {
+  if (!s) return []
+  if (Array.isArray(s.photos) && s.photos.length) return s.photos
+  return []
+}
+
+/** 卡片用图：优先用户补的缩略图，其次自动归档那张，最后原图 */
+export function thumbOfSession(s) {
+  if (!s) return null
+  if (Array.isArray(s.photoThumbs) && s.photoThumbs[0]) return s.photoThumbs[0]
+  if (s.photoThumb) return s.photoThumb
+  return photosOfSession(s)[0] || null
+}
+
+export async function updateSessionRec(id, patch) {
+  const i = journal.sessions.findIndex((s) => s.id === id)
+  if (i < 0) return
+  journal.sessions[i] = { ...journal.sessions[i], ...patch }
+  try { await idb.putIn(idb.SESSIONS, journal.sessions[i]) } catch (e) { console.warn('[store] updateSessionRec 落盘失败', e) }
+}
+
+/** 重设一段心迹的照片（传空数组 = 清空）。自动归档那张缩略图保留不动。 */
+export async function setSessionPhotos(id, files) {
+  const i = journal.sessions.findIndex((s) => s.id === id)
+  if (i < 0) return
+  const current = journal.sessions[i]
+  const list = (files || []).filter(Boolean)
+  const thumbs = []
+  for (const f of list) {
+    const t = await makeThumb(f)
+    if (t) thumbs.push(t)
+  }
+  const { photos: _ps, photoThumbs: _ts, ...rest } = current
+  const next = { ...rest }
+  if (list.length) {
+    next.photos = list
+    if (thumbs.length) next.photoThumbs = thumbs
+  }
+  journal.sessions[i] = next
+  try { await idb.putIn(idb.SESSIONS, next) } catch (e) { console.warn('[store] setSessionPhotos 落盘失败', e) }
+}
+
 // ── 备份 / 还原 ──
 
 /** Blob → base64 data URL */
@@ -186,11 +231,16 @@ export async function exportBackup() {
   }
   // 心迹：缩略图要留（原图不在心迹里），转成 dataURL 一起带走
   for (const s of journal.sessions) {
-    const { photoThumb, ...rest } = s
+    const { photoThumb, photos, photoThumbs, ...rest } = s
     const rec = { ...rest }
     if (photoThumb) {
       try {
         rec.photoThumbDataURL = await blobToDataURL(photoThumb)
+      } catch {}
+    }
+    if (Array.isArray(photos) && photos.length) {
+      try {
+        rec.photoDataURLs = await Promise.all(photos.map(blobToDataURL))
       } catch {}
     }
     payload.sessions.push(rec)
@@ -239,10 +289,24 @@ export async function importBackup(json) {
   try { await idb.clearStore(idb.SESSIONS) } catch {}
   journal.sessions = []
   for (const raw of data.sessions || []) {
-    const { photoThumbDataURL, ...rest } = raw
+    const { photoThumbDataURL, photoDataURLs, photoThumb, photoThumbs, ...rest } = raw
     const rec = { ...rest }
     if (photoThumbDataURL) {
       try { rec.photoThumb = dataURLToBlob(photoThumbDataURL) } catch {}
+    }
+    if (Array.isArray(photoDataURLs) && photoDataURLs.length) {
+      const list = photoDataURLs
+        .map((u) => { try { return dataURLToBlob(u) } catch { return null } })
+        .filter(Boolean)
+      if (list.length) {
+        rec.photos = list
+        const thumbs = []
+        for (const b of list) {
+          const t = await makeThumb(b)
+          if (t) thumbs.push(t)
+        }
+        if (thumbs.length) rec.photoThumbs = thumbs
+      }
     }
     journal.sessions.push(rec)
     try { await idb.putIn(idb.SESSIONS, rec) } catch {}

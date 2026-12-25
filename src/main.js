@@ -5,7 +5,7 @@ import './styles/vars.css'
 import './styles/base.css'
 import { ready } from './core/store'
 
-// 立刻 mount，Suspense 已启用。IndexedDB 异步填数据期间书架暂时为空，
+// 立刻 mount，Suspense 已启用。IndexedDB 异步填数据期间心迹暂时为空，
 // 填完后 reactive 自动触发重渲染。
 createApp(App).use(router).mount('#app')
 
