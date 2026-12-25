@@ -1,4 +1,6 @@
 :root {
+  /* 浅色站点：避免安卓 Chrome / 三星浏览器"强制深色"把纸幕反相 */
+  color-scheme: light;
   --serif: "Songti SC", "STSong", "STZhongsong", "Noto Serif SC",
     "Source Han Serif SC", "SimSun", Georgia, "Times New Roman", serif;
   --ease-slow: cubic-bezier(0.22, 0.61, 0.36, 1);

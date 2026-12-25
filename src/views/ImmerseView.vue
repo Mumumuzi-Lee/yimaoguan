@@ -617,6 +617,20 @@ onBeforeUnmount(cleanup)
   background: rgba(20, 17, 14, 0.42);
   box-shadow: inset 0 0 240px 140px rgba(0, 0, 0, 0.72);
 }
+/* 手机屏幕小，同样的内阴影会铺满整屏，比桌面暗得多：小屏减轻压暗 */
+@media (max-width: 720px) {
+  .veil {
+    background: rgba(20, 17, 14, 0.26);
+    box-shadow: inset 0 0 140px 70px rgba(0, 0, 0, 0.5);
+  }
+  .bg.photo-mode .veil {
+    background: rgba(20, 17, 14, 0.16);
+    box-shadow: inset 0 0 120px 60px rgba(0, 0, 0, 0.38);
+  }
+  .bg img.photo-blur {
+    filter: blur(44px) brightness(0.82) saturate(1.02);
+  }
+}
 .scene-layer {
   position: absolute;
   inset: 0;
